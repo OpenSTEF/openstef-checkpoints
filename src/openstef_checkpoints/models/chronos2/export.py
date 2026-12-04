@@ -47,16 +47,16 @@ class Chronos2OnnxModule(nn.Module):
     context itself, with a NaN-aware instance norm, so the graph handles scaling.
     """
 
-    def __init__(self, model: nn.Module, num_output_patches: int) -> None:
-        """Wrap model with a fixed output-patch count.
+    def __init__(self, model: nn.Module, output_patch_size: int) -> None:
+        """Wrap model so the output horizon follows the future-covariate width.
 
         Args:
             model: The inner Chronos-2 model (`pipeline.model`).
-            num_output_patches: Output patches to emit (the frozen horizon).
+            output_patch_size: Steps per output patch, used to convert the future width to patches.
         """
         super().__init__()
         self.model = model
-        self.num_output_patches = num_output_patches
+        self.output_patch_size = output_patch_size
 
     @override
     def forward(
@@ -79,13 +79,15 @@ class Chronos2OnnxModule(nn.Module):
         Returns:
             The quantile-prediction tensor.
         """
+        # Traced as a symbolic shape op, so the ONNX graph keeps the future length dynamic.
+        num_output_patches = future_covariates.shape[-1] // self.output_patch_size
         return self.model(
             context=context,
             group_ids=group_ids,
             context_mask=attention_mask,
             future_covariates=future_covariates,
             future_covariates_mask=future_covariates_mask,
-            num_output_patches=self.num_output_patches,
+            num_output_patches=num_output_patches,
         ).quantile_preds
 
 
@@ -273,7 +275,7 @@ class Chronos2Exporter(BaseModel):
     def _wrapper(self) -> Chronos2OnnxModule:
         """The plain-tensor wrapper traced into ONNX, with the tracer's symbolic ops registered."""
         _register_symbolic_ops(self.OPSET)
-        return Chronos2OnnxModule(self._inner, num_output_patches=self.model.num_output_patches).eval()
+        return Chronos2OnnxModule(self._inner, output_patch_size=self._output_patch_size).eval()
 
     def run(self, variants: Sequence[Variant] = Chronos2Model.DEFAULT_VARIANTS) -> list[VariantResult]:
         """Export and check each variant, reusing one fp32 base per static setting.
@@ -407,7 +409,7 @@ class Chronos2Exporter(BaseModel):
                 "attention_mask": {0: "batch", 1: "context_length"},
                 "future_covariates": {0: "batch", 1: "future_length"},
                 "future_covariates_mask": {0: "batch", 1: "future_length"},
-                OUTPUT_NAME: {0: "batch"},
+                OUTPUT_NAME: {0: "batch", 2: "future_length"},
             }
         )
         dst = self.out_dir / f"{self.model.slug}{'_static' if static else ''}.onnx"
