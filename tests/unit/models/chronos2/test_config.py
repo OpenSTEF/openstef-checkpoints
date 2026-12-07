@@ -58,3 +58,10 @@ def test_max_covariates_only_for_static() -> None:
     """A static variant freezes the covariate count; a dynamic one leaves it None."""
     assert MODEL.max_covariates(Variant(precision="fp32", static=True)) == MODEL.static_covariates
     assert MODEL.max_covariates(Variant(precision="fp32", static=False)) is None
+
+
+def test_max_horizon_patches_only_for_dynamic() -> None:
+    """A dynamic variant accepts 14 days (84 patches); a static one has no separate maximum."""
+    # 14 days x 96 = 1344 steps; 1344 / 16 = 84 patches.
+    assert MODEL.max_horizon_patches(Variant(precision="fp32", static=False)) == 84
+    assert MODEL.max_horizon_patches(Variant(precision="fp32", static=True)) is None

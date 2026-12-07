@@ -35,7 +35,13 @@ class CheckpointMetadata(BaseModel):
     native_quantiles: list[float] = Field(min_length=1, description="Quantile levels the model emits, ascending.")
     context_length: int = Field(gt=0, description="Number of historical timesteps consumed as context.")
     output_patch_size: int = Field(gt=0, description="Timesteps produced per output patch.")
-    horizon_patches: int = Field(gt=0, description="Number of output patches emitted.")
+    horizon_patches: int = Field(gt=0, description="Number of output patches the exported graph emits.")
+    max_horizon_patches: int | None = Field(
+        default=None,
+        gt=0,
+        description="Largest number of output patches a dynamic graph accepts at runtime, or None when the "
+        "horizon is fixed to horizon_patches.",
+    )
     resolution_minutes: int = Field(gt=0, description="Expected sampling interval, in minutes.")
     precision: Literal["fp32", "fp16", "int8"] = Field(
         default="fp32",
@@ -55,6 +61,11 @@ class CheckpointMetadata(BaseModel):
     def horizon_length(self) -> int:
         """Total number of forecast timesteps emitted."""
         return self.output_patch_size * self.horizon_patches
+
+    @property
+    def max_horizon_length(self) -> int:
+        """Largest number of forecast timesteps the checkpoint accepts."""
+        return self.output_patch_size * (self.max_horizon_patches or self.horizon_patches)
 
 
 class ExportedCheckpoint(BaseModel):

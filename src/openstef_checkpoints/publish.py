@@ -75,6 +75,11 @@ class ExportWindow(BaseModel):
 
     context_length: int = Field(gt=0, description="History timesteps the graph consumes.")
     horizon_length: int = Field(gt=0, description="Forecast timesteps the graph emits.")
+    max_horizon_length: int | None = Field(
+        default=None,
+        gt=0,
+        description="Longest forecast a dynamic graph accepts, or None when no dynamic variant is published.",
+    )
     resolution_minutes: int = Field(gt=0, description="Sampling interval the window assumes, in minutes.")
     static_batch: int | None = Field(
         default=None,
