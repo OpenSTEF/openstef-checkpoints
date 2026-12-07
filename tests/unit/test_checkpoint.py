@@ -46,5 +46,19 @@ def test_written_metadata_reloads_unchanged(tmp_path: Path) -> None:
     assert CheckpointMetadata.model_validate_json(path.read_text(encoding="utf-8")) == _metadata()
 
 
+def test_max_horizon_length_falls_back_to_horizon_when_unset() -> None:
+    """A fixed-horizon checkpoint's maximum equals its emitted horizon."""
+    metadata = _metadata()
+    assert metadata.max_horizon_patches is None
+    assert metadata.max_horizon_length == metadata.horizon_length == 32
+
+
+def test_max_horizon_length_uses_max_horizon_patches_when_set() -> None:
+    """A dynamic checkpoint's maximum comes from `max_horizon_patches`, not its export horizon."""
+    metadata = _metadata().model_copy(update={"max_horizon_patches": 84})
+    assert metadata.horizon_length == 32
+    assert metadata.max_horizon_length == 16 * 84
+
+
 if __name__ == "__main__":
     SCHEMA_PATH.write_text(json.dumps(CheckpointMetadata.model_json_schema(), indent=2) + "\n", encoding="utf-8")

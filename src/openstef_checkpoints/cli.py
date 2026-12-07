@@ -141,9 +141,11 @@ def export(
     # published static variant (one target plus its frozen covariates), or None if none is shipped.
     metadata = results[0].checkpoint.metadata
     static = next((r.checkpoint.metadata for r in results if r.variant.publish and r.variant.static), None)
+    dynamic = next((r.checkpoint.metadata for r in results if not r.variant.static), None)
     window = ExportWindow(
         context_length=metadata.context_length,
         horizon_length=metadata.horizon_length,
+        max_horizon_length=dynamic.max_horizon_length if dynamic else None,
         resolution_minutes=metadata.resolution_minutes,
         static_batch=static.max_covariates + 1 if static and static.max_covariates else None,
     )

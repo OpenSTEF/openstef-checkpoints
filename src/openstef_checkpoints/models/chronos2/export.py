@@ -450,6 +450,7 @@ class Chronos2Exporter(BaseModel):
             context_length=self._context_length,
             output_patch_size=self._output_patch_size,
             horizon_patches=self.model.num_output_patches,
+            max_horizon_patches=self.model.max_horizon_patches(variant),
             resolution_minutes=self.model.resolution_minutes,
             precision=variant.precision,
             static_shapes=variant.static,

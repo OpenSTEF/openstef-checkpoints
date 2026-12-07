@@ -56,6 +56,10 @@ class Chronos2Model(BaseModel):
     #: Minutes in a day, for turning day-sized windows into step counts.
     MINUTES_PER_DAY: ClassVar[int] = 24 * 60
 
+    #: Longest horizon a dynamic graph is verified to run, in days (14 days = 1344 steps, 84 patches).
+    #: The graph is exported at `horizon_days`, but its output axis accepts longer leads at runtime.
+    MAX_DYNAMIC_HORIZON_DAYS: ClassVar[int] = 14
+
     #: Model-card template, shared by all sizes.
     CARD_TEMPLATE: ClassVar[Path] = Path(__file__).parent / "card.md.jinja"
 
@@ -132,3 +136,17 @@ class Chronos2Model(BaseModel):
             `static_covariates` for a static variant, else None.
         """
         return self.static_covariates if variant.static else None
+
+    def max_horizon_patches(self, variant: Variant) -> int | None:
+        """Largest horizon in patches a variant accepts, or None when the horizon is fixed.
+
+        Args:
+            variant: The variant.
+
+        Returns:
+            The patch count for `MAX_DYNAMIC_HORIZON_DAYS` on a dynamic variant, else None.
+        """
+        if variant.static:
+            return None
+        max_steps = self.MAX_DYNAMIC_HORIZON_DAYS * self.steps_per_day
+        return -(-max_steps // self.OUTPUT_PATCH_SIZE)

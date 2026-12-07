@@ -48,10 +48,24 @@
       "type": "integer"
     },
     "horizon_patches": {
-      "description": "Number of output patches emitted.",
+      "description": "Number of output patches the exported graph emits.",
       "exclusiveMinimum": 0,
       "title": "Horizon Patches",
       "type": "integer"
+    },
+    "max_horizon_patches": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Largest number of output patches a dynamic graph accepts at runtime, or None when the horizon is fixed to horizon_patches.",
+      "title": "Max Horizon Patches"
     },
     "resolution_minutes": {
       "description": "Expected sampling interval, in minutes.",

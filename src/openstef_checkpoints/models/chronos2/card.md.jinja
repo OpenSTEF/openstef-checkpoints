@@ -43,6 +43,10 @@ The dynamic variants leave the input axes free, so the context length, horizon, 
 series can vary at run time. The static variants freeze every axis to a fixed size. That is what makes
 them eligible for CoreML and quicker to load, at the cost of only accepting the one window they were
 built for.
+{% if window.max_horizon_length %}
+
+The dynamic variants accept a forecast horizon up to {{ window.max_horizon_length }} steps ({{ (window.max_horizon_length * window.resolution_minutes / 1440)|round|int }} days). Their graphs are exported at {{ window.horizon_length }} steps, and the output axis is free at run time.
+{% endif %}
 {% if window.static_batch %}
 The static graph is built for:
 
