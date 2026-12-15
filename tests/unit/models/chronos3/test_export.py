@@ -9,6 +9,7 @@ weights, so the tests run offline and never download a checkpoint.
 """
 
 from pathlib import Path
+from typing import override
 
 import numpy as np
 import pytest
@@ -65,6 +66,7 @@ class _Cummax(nn.Module):
         super().__init__()
         self.axis = 1
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return x.cummax(dim=self.axis).values
 
@@ -76,6 +78,7 @@ class _SortValues(nn.Module):
         super().__init__()
         self.axis = -1
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return x.sort(dim=self.axis).values
 
@@ -190,9 +193,9 @@ def test_exported_graph_matches_torch_when_batch_context_and_horizon_vary(
     # Act
     checks = []
     for inputs in (representative, shorter):
-        reference = exporter._reference(inputs)
+        reference = np.asarray(exporter._reference(inputs))
         (onnx_out,) = session.run(None, {name: inputs[name] for name in exporter.INPUT_NAMES})
-        checks.append((reference, onnx_out))
+        checks.append((reference, np.asarray(onnx_out)))
 
     # Assert
     for reference, onnx_out in checks:
@@ -221,14 +224,14 @@ def test_text_graph_matches_torch_and_moves_forecast_only_when_a_slot_is_filled(
     rng = np.random.default_rng(0)
     filled = {
         **empty,
-        "text_embeds": rng.standard_normal((batch, slots, model.text_config.embed_dim)).astype(np.float32),
+        "text_embeds": rng.standard_normal((batch, slots, _SPEC_TEXT_EMBED_DIM)).astype(np.float32),
         "text_mask": np.ones((batch, slots), dtype=np.float32),
     }
 
     # Act
-    reference_empty = exporter._reference(empty)
-    reference_filled = exporter._reference(filled)
-    onnx_filled = session.run(None, {name: filled[name] for name in exporter.INPUT_NAMES})[0]
+    reference_empty = np.asarray(exporter._reference(empty))
+    reference_filled = np.asarray(exporter._reference(filled))
+    onnx_filled = np.asarray(session.run(None, {name: filled[name] for name in exporter.INPUT_NAMES})[0])
 
     # Assert
     relative_error = float(np.max(np.abs(onnx_filled - reference_filled)) / np.max(np.abs(reference_filled)))

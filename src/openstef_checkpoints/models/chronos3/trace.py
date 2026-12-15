@@ -20,6 +20,7 @@ from typing import Final, Protocol
 from unittest.mock import patch
 
 import torch
+from chronos.chronos3 import model as upstream_model
 from chronos.chronos3 import text_layers
 from chronos.chronos3.layers import LocScale
 from chronos.chronos3.model import Chronos3Model
@@ -30,6 +31,10 @@ _CUMMAX_OP: Final = "aten::cummax"
 _SORT_OP: Final = "aten::sort"
 # Upstream treats a window with fewer values as having no spread.
 _MIN_WINDOW_VALUES: Final = 2
+# Sentinel for "no observed position". Upstream uses `iinfo(int64).max`, but the exporter reads that fill value as
+# a float (2**63), and converting it back to int64 overflows differently on each CPU. 2**62 is exact in float64 and
+# above every position id, so the comparisons behave the same.
+_NO_POSITION: Final = 2**62
 
 
 def _prepare_patched_context_dynamic(
@@ -100,6 +105,29 @@ def _window_spread(x: torch.Tensor, in_window: torch.Tensor) -> tuple[torch.Tens
     last = (count - 1).clamp_min(0)
     iqr = torch.where(ok, _masked_quantile(ordered, last, 0.75) - _masked_quantile(ordered, last, 0.25), 0.0)
     return torch.where(ok, var.sqrt(), 0.0), iqr
+
+
+def _first_observed_position_traceable(
+    patched_context_mask: torch.Tensor,
+    position_ids: torch.Tensor,
+    group_ids: torch.Tensor,
+    skip_unobserved: bool = False,  # noqa: FBT001, FBT002 - positional, to match the upstream call
+) -> torch.Tensor:
+    """Upstream `_first_observed_position` with `_NO_POSITION` as its sentinel.
+
+    Returns:
+        The position of the first observed context patch of each row's group.
+    """
+    first = patched_context_mask.to(torch.uint8).argmax(dim=-1, keepdim=True)
+    position = position_ids.gather(1, first).squeeze(1)
+    none = _NO_POSITION
+    position = torch.where(patched_context_mask.any(dim=-1), position, none if skip_unobserved else position_ids[:, 0])
+    inverse = (group_ids[:, None] == group_ids[None, :]).to(torch.uint8).argmax(dim=-1)
+    per_group = torch.full_like(position, none)
+    per_group = per_group.scatter_reduce(0, inverse, position, reduce="amin", include_self=True)[inverse]
+    if not skip_unobserved:
+        return per_group
+    return torch.where(per_group == none, position_ids[:, patched_context_mask.shape[1] - 1], per_group)
 
 
 def context_scale_features_dynamic(context: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
@@ -211,6 +239,7 @@ def trace_scope(model: Chronos3Model, *, opset: int, num_quantiles: int) -> Iter
     with (
         patch.object(model_cls, "_prepare_patched_context", _prepare_patched_context_dynamic),
         patch.object(text_layers, "context_scale_features", context_scale_features_dynamic),
+        patch.object(upstream_model, "_first_observed_position", _first_observed_position_traceable),
     ):
         register_custom_op_symbolic(_CUMMAX_OP, _cummax_symbolic(num_quantiles), opset)
         register_custom_op_symbolic(_SORT_OP, _sort_symbolic, opset)
