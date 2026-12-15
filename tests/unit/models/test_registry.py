@@ -7,9 +7,17 @@
 from openstef_checkpoints.models.registry import CHRONOS2, MODELS
 
 
-def test_both_sizes_registered_by_slug() -> None:
-    """Both Chronos-2 sizes are addressable by slug."""
-    assert set(MODELS) == {"chronos-2", "chronos-2-small"}
+def test_all_sizes_registered_by_slug() -> None:
+    """Both Chronos-2 sizes and all Chronos-3 sizes are addressable by slug."""
+    assert set(MODELS) == {
+        "chronos-2",
+        "chronos-2-small",
+        "chronos-3-tiny",
+        "chronos-3-mini",
+        "chronos-3-small",
+        "chronos-3-base",
+        "chronos-3-large",
+    }
 
 
 def test_entry_points_at_its_upstream_model() -> None:

@@ -1,0 +1,56 @@
+---
+license: {{ source_license }}
+library_name: onnx
+pipeline_tag: time-series-forecasting
+inference: false
+tags:
+  - time-series
+  - time-series-forecasting
+  - forecasting
+  - chronos
+  - chronos-3
+  - foundation-model
+  - onnx
+  - openstef
+  - energy
+---
+
+# Chronos-3 ONNX checkpoints
+
+ONNX exports of the Chronos-3 sizes for [OpenSTEF](https://github.com/OpenSTEF/openstef), produced by
+[`openstef-checkpoints`](https://github.com/OpenSTEF/openstef-checkpoints). Each size is one folder with
+its own model card: its variants, shapes, and deviation from the torch reference.
+
+Download only the size you need. OpenSTEF fetches one file per checkpoint, so nothing else is pulled.
+
+## Sizes
+
+| Size | Folder | Source | Files |
+|---|---|---|---|
+{% for entry in entries -%}
+| {{ entry.slug }} | [`{{ entry.folder }}/`](https://huggingface.co/{{ repo_id }}/tree/main/{{ entry.folder }}) | [`{{ entry.source_model_id }}`](https://huggingface.co/{{ entry.source_model_id }}) | {% for name in entry.filenames %}`{{ entry.folder }}/{{ name }}`{% if not loop.last %}<br>{% endif %}{% endfor %} |
+{% endfor %}
+
+## Usage in OpenSTEF
+
+Point a checkpoint at one size's weights and metadata, for example the tiny static graph:
+
+```python
+from openstef_foundation_models.models.checkpoint import HubCheckpoint
+
+checkpoint = HubCheckpoint(
+    repo_id="{{ repo_id }}",
+    filename="{{ entries[0].folder }}/{{ entries[0].filenames[0] }}",
+    metadata_filename="{{ entries[0].folder }}/{{ entries[0].filenames[0] | replace('.onnx', '.metadata.json') }}",
+)
+```
+
+## License and attribution
+
+These ONNX checkpoints are derived from the Chronos-3 family of models and released under the same
+license, **{{ source_license }}**. Attribution and all rights to the model weights remain with the
+upstream authors; if you use the models in research, please cite their work.
+
+The tooling that produced these files
+([`openstef-checkpoints`](https://github.com/OpenSTEF/openstef-checkpoints)) is licensed MPL-2.0,
+which does not extend to the weights.

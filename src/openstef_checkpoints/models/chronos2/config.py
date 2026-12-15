@@ -126,6 +126,22 @@ class Chronos2Model(BaseModel):
         """
         return f"{self.slug}{variant.suffix}.onnx"
 
+    def repo_name(self) -> str:
+        """The HuggingFace repo this model publishes to, relative to the namespace.
+
+        Returns:
+            `<slug>-onnx`, one repo per Chronos-2 size.
+        """
+        return f"{self.slug}-onnx"
+
+    def folder(self) -> str | None:  # noqa: PLR6301  # overridden by shared-repo families
+        """The folder inside the repo that holds this model's files.
+
+        Returns:
+            None, so the files sit at the repo root.
+        """
+        return None
+
     def max_covariates(self, variant: Variant) -> int | None:
         """Frozen covariate count for a variant, or None when that axis is dynamic.
 

@@ -1,0 +1,110 @@
+---
+license: {{ source_license }}
+library_name: onnx
+pipeline_tag: time-series-forecasting
+base_model: {{ source_model_id }}
+inference: false
+tags:
+  - time-series
+  - time-series-forecasting
+  - forecasting
+  - chronos
+  - chronos-3
+  - foundation-model
+  - onnx
+  - openstef
+  - energy
+---
+
+# {{ slug }} ONNX checkpoints
+
+ONNX export of [`{{ source_model_id }}`](https://huggingface.co/{{ source_model_id }}) for
+[OpenSTEF](https://github.com/OpenSTEF/openstef), produced by
+[`openstef-checkpoints`](https://github.com/OpenSTEF/openstef-checkpoints).
+{% if folder %}
+
+This size is one folder of [`{{ repo_id }}`](https://huggingface.co/{{ repo_id }}), which holds every
+Chronos-3 size. Its files live at `{{ folder }}/` in that repo, and the paths below are relative to it.
+{% endif %}
+
+OpenSTEF resolves these via `HubCheckpoint`; the metadata file next to each weights file drives the
+inference path. Each variant was checked against the torch reference on representative inputs before
+publishing.
+
+## Variants
+
+| File | Precision | Static shapes | Max deviation vs torch |
+|---|---|---|---|
+{% for v in variants -%}
+| `{{ v.filename }}` | {{ v.precision }} | {{ "yes" if v.static_shapes else "no" }} | {{ "%.4g"|format(v.max_abs) }} |
+{% endfor %}
+
+Pick by deployment target: **static fp32** is the portable, CoreML-eligible default; **dynamic fp32**
+when context or horizon must vary. Chronos-3 ships no int8 variant: quantised outputs drifted too far
+per element to publish.
+
+## Static and dynamic variants
+
+The dynamic variants leave the input axes free, so the context length, horizon, and number of covariate
+series can vary at run time. The static variants freeze every axis to a fixed size. That is what makes
+them eligible for CoreML and quicker to load, at the cost of only accepting the one window they were
+built for.
+{% if window.max_horizon_length %}
+
+The dynamic variants accept a forecast horizon up to {{ window.max_horizon_length }} steps ({{ (window.max_horizon_length * window.resolution_minutes / 1440)|round|int }} days). Their graphs are exported at {{ window.horizon_length }} steps, and the output axis is free at run time.
+{% endif %}
+{% if window.static_batch %}
+The static graph is built for:
+
+- Batch: {{ window.static_batch }} series (one target plus {{ window.static_batch - 1 }} covariates)
+- Context: {{ window.context_length }} steps ({{ (window.context_length * window.resolution_minutes / 1440)|round|int }} days at {{ window.resolution_minutes }}-minute resolution)
+- Horizon: {{ window.horizon_length }} steps ({{ (window.horizon_length * window.resolution_minutes / 1440)|round|int }} days)
+
+With those sizes its ONNX inputs are fixed to:
+
+| Input | Shape |
+|---|---|
+| `context` | ({{ window.static_batch }}, {{ window.context_length }}) |
+| `group_ids` | ({{ window.static_batch }},) |
+| `attention_mask` | ({{ window.static_batch }}, {{ window.context_length }}) |
+| `future_covariates` | ({{ window.static_batch }}, {{ window.horizon_length }}) |
+| `future_covariates_mask` | ({{ window.static_batch }}, {{ window.horizon_length }}) |
+| `text_embeds` | ({{ window.static_batch }}, 1, embed_dim) |
+| `text_mask` | ({{ window.static_batch }}, 1) |
+
+To run a different window, use a dynamic variant.
+{% endif %}
+
+## Text steering
+
+The graph takes two text inputs, `text_embeds` (one pooled vector per text slot, width `embed_dim` from the
+checkpoint's text config) and `text_mask` (1 for a filled slot, 0 for an empty one). Every slot is masked off
+in this export, and an empty slot gives the same forecast as a graph without text. Filling a slot needs a
+text-embedding model, which is not part of this export yet.
+
+## Provenance
+
+- Source model: `{{ source_model_id }}` @ `{{ provenance.source_revision }}`
+- Exporter: `openstef-checkpoints` @ `{{ provenance.exporter_revision }}`
+- Tooling: {{ provenance.tooling }}
+- Exported: {{ provenance.exported_at }}
+
+## License and attribution
+
+These ONNX checkpoints are derived from
+[`{{ source_model_id }}`](https://huggingface.co/{{ source_model_id }}) and released under the same
+license, **{{ source_license }}**. Attribution and all rights to the model weights remain with the
+upstream authors; if you use the model in research, please cite their work.
+
+**Modifications.** The weights are not retrained, fine-tuned, or otherwise changed. At the graph level
+the export makes the following changes, each verified to match the reference model within the deviation shown
+above. It makes the context preparation and the frame's scale features independent of the example
+length, so the graph runs at any context length the variant allows. It lowers `cummax` over the quantile
+axis to an exact prefix-maximum built from standard ONNX ops, and `sort` to `TopK`. It reimplements the
+NaN-aware operators and the arcsinh the tracer does not support. It adds the two text inputs, masked off by
+default. It then exports the result in static or
+dynamic shape variants at fp32 precision.
+
+The tooling that produced these files
+([`openstef-checkpoints`](https://github.com/OpenSTEF/openstef-checkpoints)) is licensed MPL-2.0,
+which does not extend to the weights.

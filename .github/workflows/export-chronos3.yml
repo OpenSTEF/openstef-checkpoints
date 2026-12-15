@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 Contributors to the OpenSTEF project <openstef@lfenergy.org>
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Build, verify, and publish the Chronos-3 checkpoints. Manual dispatch only, so an export
+# is always a deliberate act. Mirrors export-chronos2.yml; kept separate so the Chronos-2
+# job stays unchanged.
+#
+# `dry_run` defaults to true: a dispatch builds, verifies, and reports what it *would*
+# publish without uploading. Uncheck it to publish.
+name: export-chronos3
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and verify only; report what would be published without uploading."
+        type: boolean
+        default: true
+      include_large:
+        description: "Also export chronos-3-large (several GB per variant). Runs after tiny; off by default."
+        type: boolean
+        default: false
+      large_runner:
+        description: "Runner label for chronos-3-large (needs disk and RAM beyond the hosted runner). Tiny always uses ubuntu-latest."
+        type: string
+        default: "ubuntu-latest"
+
+jobs:
+  export:
+    # Only the large size needs more disk and RAM than the hosted runner; tiny stays on ubuntu-latest.
+    runs-on: ${{ matrix.model == 'chronos-3-large' && inputs.large_runner || 'ubuntu-latest' }}
+    strategy:
+      # One size at a time: each matrix job gets a fresh runner VM, and the shared repo gets one
+      # commit per size, so sequential runs keep the history readable and the disk footprint bounded.
+      max-parallel: 1
+      matrix:
+        # Tiny always runs; large is added only on a manual dispatch with include_large. Tiny stays
+        # first so a failing large run still leaves tiny published.
+        model: ${{ fromJSON(inputs.include_large && '["chronos-3-tiny","chronos-3-large"]' || '["chronos-3-tiny"]') }}
+    permissions:
+      id-token: write # mint the GitHub OIDC token for the HF trusted-publishing exchange
+      contents: read
+    steps:
+      - uses: actions/checkout@v6.0.3
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --frozen --extra chronos
+      - name: Record runner resources
+        # Large sizes may not fit a hosted runner. Logging disk and memory before and after the
+        # export shows why a run failed, without guessing.
+        run: |
+          df -h /
+          free -h
+      - name: Export + verify
+        run: uv run openstef-checkpoints export "${{ matrix.model }}"
+      - name: Record runner resources after export
+        if: always()
+        run: |
+          df -h /
+          free -h
+      - name: Publish to Hugging Face (OIDC trusted publishing)
+        # The repo is pre-created on HF (a trusted publisher can only be configured on an
+        # existing repo), so --no-create-repo; HF_OIDC_RESOURCE is set by the CLI to the
+        # target repo. With dry_run the CLI runs every check and reports the intended
+        # uploads, then stops before touching the Hub.
+        run: uv run openstef-checkpoints publish "${{ matrix.model }}" --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}
+
+  publish-index:
+    # Runs after every size, so the family README lists only sizes that were exported in this run.
+    needs: export
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # OIDC trusted publishing, as in the export job
+      contents: read
+    steps:
+      - uses: actions/checkout@v6.0.3
+      - uses: astral-sh/setup-uv@v7
+      # No chronos extra: the index is rendered from the registry, not from the exported weights.
+      - run: uv sync --frozen
+      - name: Publish the family README (OIDC trusted publishing)
+        # Keep the --model list in step with the export matrix above.
+        run: uv run openstef-checkpoints publish-index --model chronos-3-tiny ${{ inputs.include_large && '--model chronos-3-large' || '' }} --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}

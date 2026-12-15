@@ -15,7 +15,7 @@ on the Typer context, built in the callback. Tests inject their own with
 import logging
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,16 +23,23 @@ from rich.console import Console
 from rich.table import Table
 
 from openstef_checkpoints.models.chronos2.config import Chronos2Model, Variant
+from openstef_checkpoints.models.chronos3.config import Chronos3Model
 from openstef_checkpoints.models.registry import MODELS
 from openstef_checkpoints.publish import (
     CARD_NAME,
     ExportProvenance,
     ExportWindow,
+    IndexEntry,
     Manifest,
     VariantRecord,
+    external_data_files,
     publish_repo,
+    render_index,
 )
 from openstef_checkpoints.settings import Settings
+
+if TYPE_CHECKING:
+    from openstef_checkpoints.models.chronos2.export import Chronos2Exporter
 
 app = typer.Typer(help="Export, verify, and publish foundation-model ONNX checkpoints.", no_args_is_help=True)
 console = Console()
@@ -69,23 +76,38 @@ def main(ctx: typer.Context) -> None:
         ctx.obj = CliContext(settings=Settings(), models=MODELS)
 
 
-def _select_variants(names: list[str] | None) -> list[Variant]:
-    """Resolve variant names (e.g. `fp32-static`) to the matrix, or all if none given.
+def _select_variants(model: Chronos2Model, names: list[str] | None) -> list[Variant]:
+    """Resolve variant names (e.g. `fp32-static`) to the model's matrix, or all if none given.
 
     Returns:
         The selected variants.
 
     Raises:
-        Exit: If any name is not in the matrix.
+        Exit: If any name is not in the model's matrix.
     """
-    by_name = {variant.name: variant for variant in Chronos2Model.DEFAULT_VARIANTS}
+    by_name = {variant.name: variant for variant in model.DEFAULT_VARIANTS}
     if not names:
-        return list(Chronos2Model.DEFAULT_VARIANTS)
+        return list(model.DEFAULT_VARIANTS)
     unknown = [name for name in names if name not in by_name]
     if unknown:
         console.print(f"[red]Unknown variant(s)[/]: {', '.join(unknown)}. Known: {', '.join(by_name)}")
         raise typer.Exit(code=1)
     return [by_name[name] for name in names]
+
+
+def _build_exporter(config: Chronos2Model, out_dir: Path, *, atol: float, rtol: float) -> "Chronos2Exporter":
+    """Pick the exporter for a model family. Imports are lazy so the CLI stays importable without torch.
+
+    Returns:
+        The exporter for the model's family.
+    """
+    if isinstance(config, Chronos3Model):
+        from openstef_checkpoints.models.chronos3 import export as chronos3_export  # noqa: PLC0415
+
+        return chronos3_export.Chronos3Exporter(model=config, out_dir=out_dir, atol=atol, rtol=rtol)
+    from openstef_checkpoints.models.chronos2 import export as chronos2_export  # noqa: PLC0415
+
+    return chronos2_export.Chronos2Exporter(model=config, out_dir=out_dir, atol=atol, rtol=rtol)
 
 
 @app.command("list")
@@ -96,10 +118,10 @@ def list_variants(ctx: typer.Context) -> None:
     for column in ("Model", "Repo", "Variant file", "Precision", "Static"):
         table.add_column(column)
     for model in cli.models.values():
-        for variant in Chronos2Model.DEFAULT_VARIANTS:
+        for variant in model.DEFAULT_VARIANTS:
             table.add_row(
                 model.slug,
-                cli.settings.repo_id(model.slug),
+                cli.settings.repo_id(model.repo_name()),
                 model.weights_name(variant),
                 variant.precision,
                 "yes" if variant.static else "no",
@@ -121,16 +143,13 @@ def export(
     rtol: Annotated[float, typer.Option(help="Relative deviation tolerance.")] = 1e-3,
 ) -> None:
     """Export the selected variants and verify each against the torch reference."""
-    # Lazy import: needs the [chronos] extra; keeps the CLI importable without torch.
-    from openstef_checkpoints.models.chronos2.export import Chronos2Exporter  # noqa: PLC0415
-
     cli: CliContext = ctx.obj
     config = cli.model(model)
     # Per-model subdirectory so exporting several models never clashes on filenames.
     model_dir = out / config.slug
     model_dir.mkdir(parents=True, exist_ok=True)
-    exporter = Chronos2Exporter(model=config, out_dir=model_dir, atol=atol, rtol=rtol)
-    results = exporter.run(variants=_select_variants(variant))
+    exporter = _build_exporter(config, model_dir, atol=atol, rtol=rtol)
+    results = exporter.run(variants=_select_variants(config, variant))
 
     records = [result.to_record() for result in results]
     provenance = ExportProvenance.capture(
@@ -149,7 +168,7 @@ def export(
         resolution_minutes=metadata.resolution_minutes,
         static_batch=static.max_covariates + 1 if static and static.max_covariates else None,
     )
-    repo_id = cli.settings.repo_id(config.slug)
+    repo_id = cli.settings.repo_id(config.repo_name())
     Manifest(slug=config.slug, repo_id=repo_id, provenance=provenance, window=window, variants=records).write(model_dir)
     _print_results(records)
 
@@ -211,14 +230,17 @@ def publish(  # noqa: PLR0913
         console.print("[red]Nothing to publish.[/]")
         raise typer.Exit(code=1)
 
-    card = manifest.render_card(config.CARD_TEMPLATE, source_license=config.source_license)
+    folder = config.folder()
+    card = manifest.render_card(config.CARD_TEMPLATE, source_license=config.source_license, folder=folder)
     (model_dir / CARD_NAME).write_text(card, encoding="utf-8")
     allow_patterns = [name for record in selected for name in (record.filename, record.metadata_filename)] + [CARD_NAME]
+    # Graphs over 2 GB keep their weights in sidecar files; each one must be uploaded beside its `.onnx`.
+    allow_patterns += [name for record in selected for name in external_data_files(model_dir / record.filename)]
     target = repo_id or manifest.repo_id
     if dry_run:
         console.print(f"[cyan]\\[dry-run][/] would publish {len(selected)} variant(s) to [bold]{target}[/]:")
         for name in allow_patterns:
-            console.print(f"  - {name}")
+            console.print(f"  - {folder + '/' if folder else ''}{name}")
         console.print("[cyan]\\[dry-run][/] all checks passed; no upload performed.")
         return
     # Scope the OIDC trusted-publishing exchange to the repo we upload to (a no-op when an
@@ -226,7 +248,83 @@ def publish(  # noqa: PLR0913
     # so derive it here and keep the manifest the single source of truth, overridable via env.
     os.environ.setdefault("HF_OIDC_RESOURCE", target)
     console.print(f"Publishing {len(selected)} variant(s) to [bold]{target}[/] (private={private}) ...")
-    url = publish_repo(target, model_dir, allow_patterns=allow_patterns, private=private, create=create_repo)
+    url = publish_repo(
+        target,
+        model_dir,
+        allow_patterns=allow_patterns,
+        path_in_repo=folder,
+        private=private,
+        create=create_repo,
+    )
+    console.print(f"[green]Published[/] {url}")
+
+
+@app.command("publish-index")
+def publish_index(
+    ctx: typer.Context,
+    *,
+    models: Annotated[
+        list[str] | None,
+        typer.Option("--model", help="Size to list, e.g. 'chronos-3-tiny'. Repeat per published size."),
+    ] = None,
+    out: Annotated[Path, typer.Option(help="Base directory; the index is written to <out>/<repo_name>/.")] = Path(
+        "checkpoints"
+    ),
+    private: Annotated[bool, typer.Option(help="Create the repo private.")] = True,
+    create_repo: Annotated[
+        bool,
+        typer.Option(help="Create the repo if missing. Use --no-create-repo for OIDC trusted publishing."),
+    ] = True,
+    dry_run: Annotated[bool, typer.Option(help="Render the index and stop before uploading.")] = False,
+) -> None:
+    """Render and upload the family README for a repo that holds several sizes.
+
+    Only the README is uploaded, to the repo root. Each size's own files are published by `publish`.
+
+    Raises:
+        Exit: If no models are given, a model is unknown or not Chronos-3, or the models do not share one repo.
+    """
+    cli: CliContext = ctx.obj
+    if not models:
+        console.print("[red]Pass at least one --model[/] to list in the index.")
+        raise typer.Exit(code=1)
+    configs = [cli.model(slug) for slug in models]
+    if not all(isinstance(config, Chronos3Model) for config in configs):
+        console.print("[red]publish-index only lists Chronos-3 sizes.[/]")
+        raise typer.Exit(code=1)
+    repo_names = {config.repo_name() for config in configs}
+    if len(repo_names) != 1:
+        console.print(f"[red]Models span several repos[/]: {', '.join(sorted(repo_names))}")
+        raise typer.Exit(code=1)
+    repo_name = repo_names.pop()
+    target = cli.settings.repo_id(repo_name)
+
+    entries = [
+        IndexEntry(
+            slug=config.slug,
+            folder=config.folder() or config.slug,
+            source_model_id=config.source_model_id,
+            filenames=[config.weights_name(variant) for variant in config.DEFAULT_VARIANTS if variant.publish],
+        )
+        for config in configs
+    ]
+    index_dir = out / repo_name
+    index_dir.mkdir(parents=True, exist_ok=True)
+    (index_dir / CARD_NAME).write_text(
+        render_index(
+            Chronos3Model.INDEX_TEMPLATE,
+            repo_id=target,
+            source_license=configs[0].source_license,
+            entries=entries,
+        ),
+        encoding="utf-8",
+    )
+    if dry_run:
+        console.print(f"[cyan]\\[dry-run][/] would publish the index README to [bold]{target}[/] (root). No upload.")
+        return
+    os.environ.setdefault("HF_OIDC_RESOURCE", target)
+    console.print(f"Publishing the index README to [bold]{target}[/] ...")
+    url = publish_repo(target, index_dir, allow_patterns=[CARD_NAME], private=private, create=create_repo)
     console.print(f"[green]Published[/] {url}")
 
 
