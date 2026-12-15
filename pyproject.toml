@@ -51,9 +51,6 @@ explicit = true
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
-# Temporary: the Alliander package index lags PyPI and does not have chronos-forecasting 3.0.0 yet.
-# Pull the same v3.0.0 tag from GitHub until the mirror syncs, then drop this line.
-chronos-forecasting = { git = "https://github.com/amazon-science/chronos-forecasting", tag = "v3.0.0" }
 
 [dependency-groups]
 dev = [

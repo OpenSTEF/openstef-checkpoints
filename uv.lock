@@ -190,20 +190,21 @@ wheels = [
 
 [[package]]
 name = "chronos-forecasting"
-version = "2.3.0"
+version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "accelerate" },
     { name = "einops" },
     { name = "numpy" },
+    { name = "packaging" },
     { name = "pandas" },
     { name = "torch", version = "2.12.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.12.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
     { name = "transformers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b3/6e/18150917650d018a458326f42e01fa26282a7580f1c3cc6f410686d74554/chronos_forecasting-2.3.0.tar.gz", hash = "sha256:c130694352c12580a6bd2fae15035131dd33eb185671a1acb65be8814ac5c3e6", size = 725117, upload-time = "2026-06-18T11:31:01.047Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/f2/72733d041ea3551531bf4519d333305e988c5566bde71fb9da982fe7b307/chronos_forecasting-3.0.0.tar.gz", hash = "sha256:0a2c3b164c4bbd8484d4669e6fa2ae138292a00178091deff47f0974021e0a8e", size = 1280640, upload-time = "2026-12-04T21:26:29.935Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a4/69/7fdde6161a6c88aed99de3ef8bea07b3a16c63e235ccf7ae069885092e0f/chronos_forecasting-2.3.0-py3-none-any.whl", hash = "sha256:87c8dd02dfe378d9149c6e2f28ebd757165a931b3684fc6c91ad134113486b8a", size = 80095, upload-time = "2026-06-18T11:30:59.411Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/83/8907d104e2e80751ce04283b1775a6d2d1a0b8967de6ba51cebd46ae1f92/chronos_forecasting-3.0.0-py3-none-any.whl", hash = "sha256:8d0fada954b4823477ecfe5d06672183083bb6081751541cdc0184afe3894119", size = 179610, upload-time = "2026-12-04T21:26:28.636Z" },
 ]
 
 [[package]]
@@ -753,7 +754,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "chronos-forecasting", marker = "extra == 'chronos'", specifier = ">=2.3.0" },
+    { name = "chronos-forecasting", marker = "extra == 'chronos'", specifier = ">=3.0" },
     { name = "huggingface-hub", specifier = ">=1.19" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "numpy", specifier = ">=2" },
@@ -762,7 +763,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.5" },
     { name = "rich", specifier = ">=13" },
-    { name = "torch", marker = "extra == 'chronos'", specifier = ">=2.4", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "extra == 'chronos'", specifier = ">=2.7", index = "https://download.pytorch.org/whl/cpu" },
     { name = "typer", specifier = ">=0.12" },
 ]
 provides-extras = ["chronos"]
