@@ -15,7 +15,7 @@ on the Typer context, built in the callback. Tests inject their own with
 import logging
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +23,7 @@ from rich.console import Console
 from rich.table import Table
 
 from openstef_checkpoints.models.chronos2.config import Chronos2Model, Variant
+from openstef_checkpoints.models.chronos3.config import Chronos3Model
 from openstef_checkpoints.models.registry import MODELS
 from openstef_checkpoints.publish import (
     CARD_NAME,
@@ -33,6 +34,9 @@ from openstef_checkpoints.publish import (
     publish_repo,
 )
 from openstef_checkpoints.settings import Settings
+
+if TYPE_CHECKING:
+    from openstef_checkpoints.models.chronos2.export import Chronos2Exporter
 
 app = typer.Typer(help="Export, verify, and publish foundation-model ONNX checkpoints.", no_args_is_help=True)
 console = Console()
@@ -69,23 +73,38 @@ def main(ctx: typer.Context) -> None:
         ctx.obj = CliContext(settings=Settings(), models=MODELS)
 
 
-def _select_variants(names: list[str] | None) -> list[Variant]:
-    """Resolve variant names (e.g. `fp32-static`) to the matrix, or all if none given.
+def _select_variants(model: Chronos2Model, names: list[str] | None) -> list[Variant]:
+    """Resolve variant names (e.g. `fp32-static`) to the model's matrix, or all if none given.
 
     Returns:
         The selected variants.
 
     Raises:
-        Exit: If any name is not in the matrix.
+        Exit: If any name is not in the model's matrix.
     """
-    by_name = {variant.name: variant for variant in Chronos2Model.DEFAULT_VARIANTS}
+    by_name = {variant.name: variant for variant in model.DEFAULT_VARIANTS}
     if not names:
-        return list(Chronos2Model.DEFAULT_VARIANTS)
+        return list(model.DEFAULT_VARIANTS)
     unknown = [name for name in names if name not in by_name]
     if unknown:
         console.print(f"[red]Unknown variant(s)[/]: {', '.join(unknown)}. Known: {', '.join(by_name)}")
         raise typer.Exit(code=1)
     return [by_name[name] for name in names]
+
+
+def _build_exporter(config: Chronos2Model, out_dir: Path, *, atol: float, rtol: float) -> "Chronos2Exporter":
+    """Pick the exporter for a model family. Imports are lazy so the CLI stays importable without torch.
+
+    Returns:
+        The exporter for the model's family.
+    """
+    if isinstance(config, Chronos3Model):
+        from openstef_checkpoints.models.chronos3 import export as chronos3_export  # noqa: PLC0415
+
+        return chronos3_export.Chronos3Exporter(model=config, out_dir=out_dir, atol=atol, rtol=rtol)
+    from openstef_checkpoints.models.chronos2 import export as chronos2_export  # noqa: PLC0415
+
+    return chronos2_export.Chronos2Exporter(model=config, out_dir=out_dir, atol=atol, rtol=rtol)
 
 
 @app.command("list")
@@ -96,7 +115,7 @@ def list_variants(ctx: typer.Context) -> None:
     for column in ("Model", "Repo", "Variant file", "Precision", "Static"):
         table.add_column(column)
     for model in cli.models.values():
-        for variant in Chronos2Model.DEFAULT_VARIANTS:
+        for variant in model.DEFAULT_VARIANTS:
             table.add_row(
                 model.slug,
                 cli.settings.repo_id(model.slug),
@@ -121,16 +140,13 @@ def export(
     rtol: Annotated[float, typer.Option(help="Relative deviation tolerance.")] = 1e-3,
 ) -> None:
     """Export the selected variants and verify each against the torch reference."""
-    # Lazy import: needs the [chronos] extra; keeps the CLI importable without torch.
-    from openstef_checkpoints.models.chronos2.export import Chronos2Exporter  # noqa: PLC0415
-
     cli: CliContext = ctx.obj
     config = cli.model(model)
     # Per-model subdirectory so exporting several models never clashes on filenames.
     model_dir = out / config.slug
     model_dir.mkdir(parents=True, exist_ok=True)
-    exporter = Chronos2Exporter(model=config, out_dir=model_dir, atol=atol, rtol=rtol)
-    results = exporter.run(variants=_select_variants(variant))
+    exporter = _build_exporter(config, model_dir, atol=atol, rtol=rtol)
+    results = exporter.run(variants=_select_variants(config, variant))
 
     records = [result.to_record() for result in results]
     provenance = ExportProvenance.capture(

@@ -56,6 +56,11 @@ class CheckpointMetadata(BaseModel):
         gt=0,
         description="Number of covariate series the graph is fixed to, or None if that axis is dynamic.",
     )
+    text_embed_dim: int | None = Field(
+        default=None,
+        gt=0,
+        description="Width of each text-embedding slot the graph accepts, or None if the graph has no text inputs.",
+    )
 
     @property
     def horizon_length(self) -> int:

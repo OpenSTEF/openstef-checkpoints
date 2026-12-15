@@ -61,6 +61,16 @@ def test_model_exits_on_unknown_slug() -> None:
         _context().model("does-not-exist")
 
 
+def test_select_variants_rejects_int8_for_chronos3() -> None:
+    """Chronos-3 publishes fp32 only, so an int8 request exits instead of exporting a variant that drifts."""
+    # Arrange
+    chronos3 = MODELS["chronos-3-tiny"]
+
+    # Act / Assert
+    with pytest.raises(typer.Exit):
+        cli_module._select_variants(chronos3, ["int8-dynamic"])
+
+
 def test_commands_use_the_injected_context() -> None:
     """A command resolves models from the injected context, not a module global."""
     empty = CliContext(settings=Settings(), models={})

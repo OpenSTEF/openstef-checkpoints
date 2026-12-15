@@ -182,6 +182,11 @@ class Chronos2Exporter(BaseModel):
     #: ONNX opset used for the export.
     OPSET: ClassVar[int] = 17
 
+    #: Model family recorded in each variant's metadata, read by the runtime to pick its inference path.
+    MODEL_FAMILY: ClassVar[str] = "chronos2"
+    #: ONNX input names in the order the wrapper takes them; subclasses extend this for extra inputs.
+    INPUT_NAMES: ClassVar[tuple[str, ...]] = tuple(INPUT_NAMES)
+
     #: Ops kept at fp32 when converting to fp16. Chronos-2 is attention-heavy: softmax
     #: scores overflow fp16, and the NaN-aware instance norm divides by a precision-sensitive
     #: standard deviation. The matmul-heavy layers stay fp16, where the size and speed gains
@@ -308,15 +313,9 @@ class Chronos2Exporter(BaseModel):
         Returns:
             The quantile-prediction tensor as a numpy array.
         """
-        tensors = {name: torch.from_numpy(np.asarray(inputs[name])) for name in INPUT_NAMES}
+        tensors = [torch.from_numpy(np.asarray(inputs[name])) for name in self.INPUT_NAMES]
         with torch.no_grad():
-            out = self._wrapper(
-                tensors["context"],
-                tensors["group_ids"],
-                tensors["attention_mask"],
-                tensors["future_covariates"],
-                tensors["future_covariates_mask"],
-            )
+            out = self._wrapper(*tensors)
         return out.cpu().numpy()
 
     def _assert_responsive(self) -> None:
@@ -399,29 +398,33 @@ class Chronos2Exporter(BaseModel):
             The path to the exported base `.onnx`.
         """
         inputs = self._representative_inputs(covariate_rows=self.model.static_covariates if static else 1, seed=0)
-        example = tuple(torch.from_numpy(np.asarray(inputs[name])) for name in INPUT_NAMES)
-        axes: dict[str, dict[int, str]] = (
-            {}
-            if static
-            else {
-                "context": {0: "batch", 1: "context_length"},
-                "group_ids": {0: "batch"},
-                "attention_mask": {0: "batch", 1: "context_length"},
-                "future_covariates": {0: "batch", 1: "future_length"},
-                "future_covariates_mask": {0: "batch", 1: "future_length"},
-                OUTPUT_NAME: {0: "batch", 2: "future_length"},
-            }
-        )
+        example = tuple(torch.from_numpy(np.asarray(inputs[name])) for name in self.INPUT_NAMES)
         dst = self.out_dir / f"{self.model.slug}{'_static' if static else ''}.onnx"
         return export_module(
             self._wrapper,
             example,
-            input_names=INPUT_NAMES,
+            input_names=list(self.INPUT_NAMES),
             output_names=[OUTPUT_NAME],
-            dynamic_axes=axes,
+            dynamic_axes={} if static else self._dynamic_axes(),
             opset=self.OPSET,
             dst=dst,
         )
+
+    @staticmethod
+    def _dynamic_axes() -> dict[str, dict[int, str]]:
+        """Name the dynamic dimensions of the inputs and output for the dynamic export.
+
+        Returns:
+            Map from ONNX tensor name to its dynamic axis indices and names.
+        """
+        return {
+            "context": {0: "batch", 1: "context_length"},
+            "group_ids": {0: "batch"},
+            "attention_mask": {0: "batch", 1: "context_length"},
+            "future_covariates": {0: "batch", 1: "future_length"},
+            "future_covariates_mask": {0: "batch", 1: "future_length"},
+            OUTPUT_NAME: {0: "batch", 2: "future_length"},
+        }
 
     def _materialise(self, variant: Variant, *, base: Path) -> Path:
         """Produce a variant's weights from its fp32 base (the base itself for fp32).
@@ -443,8 +446,8 @@ class Chronos2Exporter(BaseModel):
             The metadata describing this variant's checkpoint.
         """
         return CheckpointMetadata(
-            model_family="chronos2",
-            input_names=INPUT_NAMES,
+            model_family=self.MODEL_FAMILY,
+            input_names=list(self.INPUT_NAMES),
             output_name=OUTPUT_NAME,
             native_quantiles=self._native_quantiles,
             context_length=self._context_length,

@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 Contributors to the OpenSTEF project <openstef@lfenergy.org>
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Build, verify, and publish the Chronos-3 checkpoints. Manual dispatch only, so an export
+# is always a deliberate act. Mirrors export-chronos2.yml; kept separate so the Chronos-2
+# job stays unchanged.
+#
+# `dry_run` defaults to true: a dispatch builds, verifies, and reports what it *would*
+# publish without uploading. Uncheck it to publish.
+name: export-chronos3
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and verify only; report what would be published without uploading."
+        type: boolean
+        default: true
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # Only the default size for now. Add mini, small, or base here once they are validated.
+        model: [chronos-3-tiny]
+    permissions:
+      id-token: write # mint the GitHub OIDC token for the HF trusted-publishing exchange
+      contents: read
+    steps:
+      - uses: actions/checkout@v6.0.3
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --frozen --extra chronos
+      - name: Export + verify
+        run: uv run openstef-checkpoints export "${{ matrix.model }}"
+      - name: Publish to Hugging Face (OIDC trusted publishing)
+        # The repo is pre-created on HF (a trusted publisher can only be configured on an
+        # existing repo), so --no-create-repo; HF_OIDC_RESOURCE is set by the CLI to the
+        # target repo. With dry_run the CLI runs every check and reports the intended
+        # uploads, then stops before touching the Hub.
+        run: uv run openstef-checkpoints publish "${{ matrix.model }}" --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}

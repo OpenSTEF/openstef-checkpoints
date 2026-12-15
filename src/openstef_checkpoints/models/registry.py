@@ -9,9 +9,26 @@ a model (a new size, or a different family) means adding it here, not editing th
 """
 
 from openstef_checkpoints.models.chronos2.config import Chronos2Model
+from openstef_checkpoints.models.chronos3.config import Chronos3Model
 
 CHRONOS2 = Chronos2Model(slug="chronos-2", source_model_id="amazon/chronos-2")
 # The small size is published under the autogluon org, not amazon.
 CHRONOS2_SMALL = Chronos2Model(slug="chronos-2-small", source_model_id="autogluon/chronos-2-small")
 
-MODELS: dict[str, Chronos2Model] = {model.slug: model for model in (CHRONOS2, CHRONOS2_SMALL)}
+# Chronos-3 sizes are all listed; `chronos-3-tiny` is the default for serving (smallest, fastest).
+CHRONOS3_TINY = Chronos3Model(slug="chronos-3-tiny", source_model_id="amazon/chronos-3-tiny")
+CHRONOS3_MINI = Chronos3Model(slug="chronos-3-mini", source_model_id="amazon/chronos-3-mini")
+CHRONOS3_SMALL = Chronos3Model(slug="chronos-3-small", source_model_id="amazon/chronos-3-small")
+CHRONOS3_BASE = Chronos3Model(slug="chronos-3-base", source_model_id="amazon/chronos-3-base")
+
+MODELS: dict[str, Chronos2Model] = {
+    model.slug: model
+    for model in (
+        CHRONOS2,
+        CHRONOS2_SMALL,
+        CHRONOS3_TINY,
+        CHRONOS3_MINI,
+        CHRONOS3_SMALL,
+        CHRONOS3_BASE,
+    )
+}
