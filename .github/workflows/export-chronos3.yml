@@ -30,6 +30,8 @@ jobs:
   export:
     # Only the large size needs more disk and RAM than the hosted runner; the other sizes stay on ubuntu-latest.
     runs-on: ${{ matrix.model == 'chronos-3-large' && inputs.large_runner || 'ubuntu-latest' }}
+    # Bounds a hung export (seen on chronos-3-small at process shutdown) so it fails instead of holding a runner.
+    timeout-minutes: 120
     strategy:
       # One size at a time: each matrix job gets a fresh runner VM, and the shared repo gets one
       # commit per size, so sequential runs keep the history readable and the disk footprint bounded.
