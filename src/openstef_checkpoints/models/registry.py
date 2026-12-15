@@ -16,10 +16,13 @@ CHRONOS2 = Chronos2Model(slug="chronos-2", source_model_id="amazon/chronos-2")
 CHRONOS2_SMALL = Chronos2Model(slug="chronos-2-small", source_model_id="autogluon/chronos-2-small")
 
 # Chronos-3 sizes are all listed; `chronos-3-tiny` is the default for serving (smallest, fastest).
+# `chronos-3-large` is exported only on manual request: its weights are several GB, so whether a
+# hosted runner can build it is still unverified.
 CHRONOS3_TINY = Chronos3Model(slug="chronos-3-tiny", source_model_id="amazon/chronos-3-tiny")
 CHRONOS3_MINI = Chronos3Model(slug="chronos-3-mini", source_model_id="amazon/chronos-3-mini")
 CHRONOS3_SMALL = Chronos3Model(slug="chronos-3-small", source_model_id="amazon/chronos-3-small")
 CHRONOS3_BASE = Chronos3Model(slug="chronos-3-base", source_model_id="amazon/chronos-3-base")
+CHRONOS3_LARGE = Chronos3Model(slug="chronos-3-large", source_model_id="amazon/chronos-3-large")
 
 MODELS: dict[str, Chronos2Model] = {
     model.slug: model
@@ -30,5 +33,6 @@ MODELS: dict[str, Chronos2Model] = {
         CHRONOS3_MINI,
         CHRONOS3_SMALL,
         CHRONOS3_BASE,
+        CHRONOS3_LARGE,
     )
 }

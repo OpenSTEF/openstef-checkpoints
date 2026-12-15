@@ -10,11 +10,11 @@ from openstef_checkpoints.settings import Settings
 
 
 def test_repo_id_uses_default_namespace() -> None:
-    """A model's repo id is the slug under the default namespace, suffixed -onnx."""
-    assert Settings().repo_id("chronos-2") == "OpenSTEF/chronos-2-onnx"
+    """A repo id is the repo name under the default namespace."""
+    assert Settings().repo_id("chronos-2-onnx") == "OpenSTEF/chronos-2-onnx"
 
 
 def test_repo_id_follows_namespace_override(monkeypatch: pytest.MonkeyPatch) -> None:
     """The namespace comes from the environment, so the target is redirectable."""
     monkeypatch.setenv("OPENSTEF_CHECKPOINTS_HF_NAMESPACE", "my-user")
-    assert Settings().repo_id("chronos-2") == "my-user/chronos-2-onnx"
+    assert Settings().repo_id("chronos-3-onnx") == "my-user/chronos-3-onnx"

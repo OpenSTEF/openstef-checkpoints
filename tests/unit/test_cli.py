@@ -6,8 +6,10 @@
 
 from pathlib import Path
 
+import onnx
 import pytest
 import typer
+from onnx import helper
 from typer.testing import CliRunner
 
 from openstef_checkpoints import cli as cli_module
@@ -24,8 +26,11 @@ def _context(**overrides: object) -> CliContext:
 
 
 def _write_manifest(model_dir: Path) -> None:
-    """Write a manifest with one publishable fp32 variant into <model_dir>."""
+    """Write a manifest with one publishable fp32 variant, and its ONNX file, into <model_dir>."""
     model_dir.mkdir(parents=True, exist_ok=True)
+    # Publish reads the graph to find sidecar files, so the variant needs a real (tiny) ONNX on disk.
+    graph = helper.make_graph([], "g", [], [])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)]), str(model_dir / "chronos-2.onnx"))
     Manifest(
         slug="chronos-2",
         repo_id="OpenSTEF/chronos-2-onnx",

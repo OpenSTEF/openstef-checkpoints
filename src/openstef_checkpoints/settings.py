@@ -20,13 +20,13 @@ class Settings(BaseSettings):
 
     hf_namespace: str = Field(default="OpenSTEF", description="HuggingFace user or org the checkpoints publish under.")
 
-    def repo_id(self, slug: str) -> str:
-        """Return the publish target for a model, `<namespace>/<slug>-onnx`.
+    def repo_id(self, repo_name: str) -> str:
+        """Return the publish target for a repo, `<namespace>/<repo_name>`.
 
         Args:
-            slug: The model slug, e.g. 'chronos-2'.
+            repo_name: The repo name, e.g. 'chronos-2-onnx' or 'chronos-3-onnx'.
 
         Returns:
             The HuggingFace repo id.
         """
-        return f"{self.hf_namespace}/{slug}-onnx"
+        return f"{self.hf_namespace}/{repo_name}"

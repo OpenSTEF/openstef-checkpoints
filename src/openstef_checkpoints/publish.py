@@ -15,12 +15,37 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Self
 
+import onnx
 from huggingface_hub import HfApi
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import BaseModel, ConfigDict, Field
 
 MANIFEST_NAME = "manifest.json"
 CARD_NAME = "README.md"
+
+
+def external_data_files(onnx_path: Path) -> list[str]:
+    """List the sidecar files a graph's weights live in, so the upload can carry them.
+
+    Graphs over 2 GB keep their weights in a separate file next to the `.onnx`; uploading only the
+    `.onnx` would publish a graph that cannot load. Reads the graph without loading its tensors.
+
+    Args:
+        onnx_path: The `.onnx` file to inspect.
+
+    Returns:
+        Sorted, de-duplicated sidecar filenames relative to the `.onnx`'s directory. Empty when the
+        weights are embedded in the graph.
+    """
+    model = onnx.load(str(onnx_path), load_external_data=False)
+    locations = {
+        entry.value
+        for tensor in model.graph.initializer
+        if tensor.data_location == onnx.TensorProto.EXTERNAL
+        for entry in tensor.external_data
+        if entry.key == "location"
+    }
+    return sorted(locations)
 
 
 def _tool_version(package: str) -> str:
@@ -163,12 +188,13 @@ class Manifest(BaseModel):
         """
         return [record for record in self.publishable if record.within_tolerance or force]
 
-    def render_card(self, template_path: Path, *, source_license: str) -> str:
+    def render_card(self, template_path: Path, *, source_license: str, folder: str | None) -> str:
         """Render this manifest's model card from a Jinja template.
 
         Args:
             template_path: Path to the model's Jinja card template.
             source_license: License of the upstream weights (governs the published checkpoint).
+            folder: The folder this size occupies in a shared repo, or None when it has the repo to itself.
 
         Returns:
             The rendered card markdown, advertising only the published variants.
@@ -177,6 +203,8 @@ class Manifest(BaseModel):
         template = env.get_template(template_path.name)
         return template.render(
             slug=self.slug,
+            repo_id=self.repo_id,
+            folder=folder,
             source_model_id=self.provenance.source_model_id,
             source_license=source_license,
             provenance=self.provenance,
@@ -185,11 +213,46 @@ class Manifest(BaseModel):
         )
 
 
+class IndexEntry(BaseModel):
+    """One size listed in a family index: where it lives and which files it ships."""
+
+    model_config = ConfigDict(frozen=True)
+
+    slug: str = Field(description="Model slug, e.g. 'chronos-3-tiny'.")
+    folder: str = Field(description="Folder inside the shared repo that holds this size.")
+    source_model_id: str = Field(description="Upstream HuggingFace model id this size was exported from.")
+    filenames: list[str] = Field(description="Weights filenames within the folder, one per published variant.")
+
+
+def render_index(
+    template_path: Path,
+    *,
+    repo_id: str,
+    source_license: str,
+    entries: list[IndexEntry],
+) -> str:
+    """Render the family README for a repo that holds several sizes.
+
+    Args:
+        template_path: Path to the family Jinja index template.
+        repo_id: The shared repo the sizes are published into.
+        source_license: License of the upstream weights, shared by every listed size.
+        entries: The sizes to list, in display order.
+
+    Returns:
+        The rendered index markdown.
+    """
+    env = Environment(loader=FileSystemLoader(str(template_path.parent)), autoescape=select_autoescape())
+    template = env.get_template(template_path.name)
+    return template.render(repo_id=repo_id, source_license=source_license, entries=entries)
+
+
 def publish_repo(
     repo_id: str,
     source_dir: Path,
     *,
     allow_patterns: list[str],
+    path_in_repo: str | None = None,
     private: bool = True,
     token: str | None = None,
     create: bool = True,
@@ -202,7 +265,8 @@ def publish_repo(
     Args:
         repo_id: The HuggingFace repo to publish to.
         source_dir: Directory holding the files.
-        allow_patterns: Exact filenames to upload.
+        allow_patterns: Exact filenames to upload, relative to `source_dir`.
+        path_in_repo: Folder inside the repo to upload into, or None for the repo root.
         private: Visibility when the repo is created. Can be flipped public later.
         token: HuggingFace token. Falls back to the cached login, `HF_TOKEN`, or the
             OIDC trusted-publishing exchange scoped by `HF_OIDC_RESOURCE`.
@@ -215,5 +279,10 @@ def publish_repo(
     api = HfApi(token=token)
     if create:
         api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True)
-    api.upload_folder(repo_id=repo_id, folder_path=str(source_dir), allow_patterns=allow_patterns)
+    api.upload_folder(
+        repo_id=repo_id,
+        folder_path=str(source_dir),
+        path_in_repo=path_in_repo,
+        allow_patterns=allow_patterns,
+    )
     return f"https://huggingface.co/{repo_id}"

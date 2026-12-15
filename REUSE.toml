@@ -7,6 +7,7 @@ path = [
     "tests/unit/metadata_schema.json",
     "src/openstef_checkpoints/models/chronos2/card.md.jinja",
     "src/openstef_checkpoints/models/chronos3/card.md.jinja",
+    "src/openstef_checkpoints/models/chronos3/index.md.jinja",
     "**/__pycache__/**",
 ]
 precedence = "override"

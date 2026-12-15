@@ -21,6 +21,11 @@ tags:
 ONNX export of [`{{ source_model_id }}`](https://huggingface.co/{{ source_model_id }}) for
 [OpenSTEF](https://github.com/OpenSTEF/openstef), produced by
 [`openstef-checkpoints`](https://github.com/OpenSTEF/openstef-checkpoints).
+{% if folder %}
+
+This size is one folder of [`{{ repo_id }}`](https://huggingface.co/{{ repo_id }}), which holds every
+Chronos-3 size. Its files live at `{{ folder }}/` in that repo, and the paths below are relative to it.
+{% endif %}
 
 OpenSTEF resolves these via `HubCheckpoint`; the metadata file next to each weights file drives the
 inference path. Each variant was checked against the torch reference on representative inputs before

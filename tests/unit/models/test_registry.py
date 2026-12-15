@@ -16,6 +16,7 @@ def test_all_sizes_registered_by_slug() -> None:
         "chronos-3-mini",
         "chronos-3-small",
         "chronos-3-base",
+        "chronos-3-large",
     }
 
 

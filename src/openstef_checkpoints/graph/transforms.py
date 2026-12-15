@@ -131,7 +131,9 @@ def _fix_gather_indices(onnx_path: Path) -> int:
     Returns:
         The number of `Cast` nodes inserted.
     """
-    model = onnx.load(str(onnx_path))
+    # Keep weights external: loading them inline and saving again would fail above 2 GB and
+    # drop the sidecar file the graph points to.
+    model = onnx.load(str(onnx_path), load_external_data=False)
     graph = model.graph
     new_nodes = []
     inserts = 0
