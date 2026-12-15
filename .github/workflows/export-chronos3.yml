@@ -22,22 +22,22 @@ on:
         type: boolean
         default: false
       large_runner:
-        description: "Runner label for chronos-3-large (needs disk and RAM beyond the hosted runner). Tiny always uses ubuntu-latest."
+        description: "Runner label for chronos-3-large (needs disk and RAM beyond the hosted runner). The other sizes use ubuntu-latest."
         type: string
         default: "ubuntu-latest"
 
 jobs:
   export:
-    # Only the large size needs more disk and RAM than the hosted runner; tiny stays on ubuntu-latest.
+    # Only the large size needs more disk and RAM than the hosted runner; the other sizes stay on ubuntu-latest.
     runs-on: ${{ matrix.model == 'chronos-3-large' && inputs.large_runner || 'ubuntu-latest' }}
     strategy:
       # One size at a time: each matrix job gets a fresh runner VM, and the shared repo gets one
       # commit per size, so sequential runs keep the history readable and the disk footprint bounded.
       max-parallel: 1
       matrix:
-        # Tiny always runs; large is added only on a manual dispatch with include_large. Tiny stays
-        # first so a failing large run still leaves tiny published.
-        model: ${{ fromJSON(inputs.include_large && '["chronos-3-tiny","chronos-3-large"]' || '["chronos-3-tiny"]') }}
+        # Tiny, mini, small, and base always run; large is added only on a manual dispatch with
+        # include_large. Large comes last so a failing large run still leaves the others published.
+        model: ${{ fromJSON(inputs.include_large && '["chronos-3-tiny","chronos-3-mini","chronos-3-small","chronos-3-base","chronos-3-large"]' || '["chronos-3-tiny","chronos-3-mini","chronos-3-small","chronos-3-base"]') }}
     permissions:
       id-token: write # mint the GitHub OIDC token for the HF trusted-publishing exchange
       contents: read
@@ -79,4 +79,4 @@ jobs:
       - run: uv sync --frozen
       - name: Publish the family README (OIDC trusted publishing)
         # Keep the --model list in step with the export matrix above.
-        run: uv run openstef-checkpoints publish-index --model chronos-3-tiny ${{ inputs.include_large && '--model chronos-3-large' || '' }} --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: uv run openstef-checkpoints publish-index --model chronos-3-tiny --model chronos-3-mini --model chronos-3-small --model chronos-3-base ${{ inputs.include_large && '--model chronos-3-large' || '' }} --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}
