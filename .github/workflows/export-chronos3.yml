@@ -36,6 +36,8 @@ jobs:
       # One size at a time: each matrix job gets a fresh runner VM, and the shared repo gets one
       # commit per size, so sequential runs keep the history readable and the disk footprint bounded.
       max-parallel: 1
+      # A failing size must not cancel the sizes after it; each one publishes or fails on its own.
+      fail-fast: false
       matrix:
         # Tiny, mini, small, and base always run; large is added only on a manual dispatch with
         # include_large. Large comes last so a failing large run still leaves the others published.
@@ -68,8 +70,10 @@ jobs:
         run: uv run openstef-checkpoints publish "${{ matrix.model }}" --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}
 
   publish-index:
-    # Runs after every size, so the family README lists only sizes that were exported in this run.
+    # Runs after the export jobs even when some fail, so sizes that did publish reach the family README.
+    # --only-published lists only sizes whose weights are on the Hub, so a partial run keeps earlier runs' sizes.
     needs: export
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write # OIDC trusted publishing, as in the export job
@@ -80,5 +84,6 @@ jobs:
       # No chronos extra: the index is rendered from the registry, not from the exported weights.
       - run: uv sync --frozen
       - name: Publish the family README (OIDC trusted publishing)
-        # Keep the --model list in step with the export matrix above.
-        run: uv run openstef-checkpoints publish-index --model chronos-3-tiny --model chronos-3-mini --model chronos-3-small --model chronos-3-base ${{ inputs.include_large && '--model chronos-3-large' || '' }} --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}
+        # Keep the --model list in step with the export matrix above. Large is always listed; it is
+        # dropped when absent from the Hub, so an index run without include_large keeps an earlier large.
+        run: uv run openstef-checkpoints publish-index --model chronos-3-tiny --model chronos-3-mini --model chronos-3-small --model chronos-3-base --model chronos-3-large --only-published --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}

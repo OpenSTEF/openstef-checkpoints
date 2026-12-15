@@ -33,6 +33,7 @@ from openstef_checkpoints.publish import (
     Manifest,
     VariantRecord,
     external_data_files,
+    files_on_hub,
     publish_repo,
     render_index,
 )
@@ -265,8 +266,15 @@ def publish_index(
     *,
     models: Annotated[
         list[str] | None,
-        typer.Option("--model", help="Size to list, e.g. 'chronos-3-tiny'. Repeat per published size."),
+        typer.Option("--model", help="Size to list, e.g. 'chronos-3-tiny'. Repeat per size."),
     ] = None,
+    only_published: Annotated[
+        bool,
+        typer.Option(
+            help="List only sizes whose weights are already in the repo; drop the rest. Lets the index "
+            "follow what is on the Hub after a partial export run.",
+        ),
+    ] = False,
     out: Annotated[Path, typer.Option(help="Base directory; the index is written to <out>/<repo_name>/.")] = Path(
         "checkpoints"
     ),
@@ -282,7 +290,8 @@ def publish_index(
     Only the README is uploaded, to the repo root. Each size's own files are published by `publish`.
 
     Raises:
-        Exit: If no models are given, a model is unknown or not Chronos-3, or the models do not share one repo.
+        Exit: If no models are given, a model is unknown or not Chronos-3, the models do not share one repo,
+            or `only_published` leaves no size to list.
     """
     cli: CliContext = ctx.obj
     if not models:
@@ -308,6 +317,19 @@ def publish_index(
         )
         for config in configs
     ]
+    if only_published:
+        on_hub = {
+            entry.slug: files_on_hub(target, [f"{entry.folder}/{name}" for name in entry.filenames])
+            for entry in entries
+        }
+        listed = [entry for entry in entries if on_hub[entry.slug]]
+        skipped = [slug for slug, present in on_hub.items() if not present]
+        if skipped:
+            console.print(f"[yellow]Missing or no access, left out of the index[/]: {', '.join(skipped)}")
+        if not listed:
+            console.print(f"[red]No listed size is in {target}; nothing to index. Check your HF login.[/]")
+            raise typer.Exit(code=1)
+        entries = listed
     index_dir = out / repo_name
     index_dir.mkdir(parents=True, exist_ok=True)
     (index_dir / CARD_NAME).write_text(
