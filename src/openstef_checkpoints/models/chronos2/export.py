@@ -27,6 +27,7 @@ from torch.onnx import register_custom_op_symbolic, symbolic_helper
 from openstef_checkpoints.checkpoint import CheckpointMetadata, ExportedCheckpoint
 from openstef_checkpoints.graph.transforms import export_module, quantize_int8, to_fp16
 from openstef_checkpoints.graph.verify import DeviationReport, inject_nan_gaps, run_onnx, synthetic_series
+from openstef_checkpoints.memory import log_peak_memory
 from openstef_checkpoints.models.chronos2.config import Chronos2Model, Variant
 from openstef_checkpoints.publish import VariantRecord
 
@@ -294,13 +295,19 @@ class Chronos2Exporter(BaseModel):
             from `variant.publish` and the deviation verdict.
         """
         self._assert_responsive()
-        bases = {static: self._export_base(static=static) for static in sorted({v.static for v in variants})}
+        log_peak_memory("model load and responsiveness check")
+        bases: dict[bool, Path] = {}
+        for static in sorted({v.static for v in variants}):
+            bases[static] = self._export_base(static=static)
+            log_peak_memory(f"{'static' if static else 'dynamic'} base export")
         results: list[VariantResult] = []
         for variant in variants:
             weights = self._materialise(variant, base=bases[variant.static])
+            log_peak_memory(f"materialising {weights.name}")
             checkpoint = ExportedCheckpoint(weights_path=weights, metadata=self._metadata(variant))
             checkpoint.write_metadata()
             deviation = self._verify(checkpoint, variant)
+            log_peak_memory(f"verifying {weights.name}")
             logger.info(
                 "%s: max_abs=%.4g within_tolerance=%s", weights.name, deviation.max_abs, deviation.within_tolerance
             )
