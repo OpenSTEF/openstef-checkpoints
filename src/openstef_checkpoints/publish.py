@@ -286,3 +286,20 @@ def publish_repo(
         allow_patterns=allow_patterns,
     )
     return f"https://huggingface.co/{repo_id}"
+
+
+def files_on_hub(repo_id: str, paths: list[str]) -> bool:
+    """Check whether every file is already in a HuggingFace repo.
+
+    A missing repo and an unauthenticated request both count as absent, so a failed login reads as
+    "nothing published" rather than an error. Callers must treat an all-absent result as a failure.
+
+    Args:
+        repo_id: The HuggingFace repo to look in.
+        paths: File paths within the repo, folders included.
+
+    Returns:
+        True only when every path exists. An empty list returns True.
+    """
+    api = HfApi()
+    return all(api.file_exists(repo_id, path) for path in paths)

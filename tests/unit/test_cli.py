@@ -107,3 +107,40 @@ def test_publish_dry_run_validates_without_uploading(tmp_path: Path, monkeypatch
     assert result.exit_code == 0
     assert "dry-run" in result.output
     assert "chronos-2.onnx" in result.output
+
+
+def test_publish_index_lists_only_sizes_on_the_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """--only-published indexes sizes whose weights are in the repo and leaves out the rest."""
+    # Arrange
+    monkeypatch.setattr(
+        cli_module,
+        "files_on_hub",
+        lambda _repo_id, paths: all(path.startswith("chronos-3-tiny/") for path in paths),
+    )
+    args = ["publish-index", "--model", "chronos-3-tiny", "--model", "chronos-3-mini", "--only-published"]
+
+    # Act
+    result = runner.invoke(app, [*args, "--dry-run", "--out", str(tmp_path)], obj=_context())
+
+    # Assert
+    assert result.exit_code == 0
+    index = (tmp_path / MODELS["chronos-3-tiny"].repo_name() / "README.md").read_text(encoding="utf-8")
+    assert "chronos-3-tiny" in index
+    assert "chronos-3-mini" not in index
+
+
+def test_publish_index_exits_when_no_listed_size_is_on_the_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """--only-published exits non-zero rather than writing an empty index, e.g. after a failed login."""
+    # Arrange
+    monkeypatch.setattr(cli_module, "files_on_hub", lambda _repo_id, _paths: False)
+
+    # Act
+    result = runner.invoke(
+        app,
+        ["publish-index", "--model", "chronos-3-tiny", "--only-published", "--dry-run", "--out", str(tmp_path)],
+        obj=_context(),
+    )
+
+    # Assert
+    assert result.exit_code == 1
+    assert "nothing to index" in result.output
