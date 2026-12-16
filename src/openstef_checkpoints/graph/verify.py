@@ -10,6 +10,10 @@ A model assembles its own inputs from these so the comparison covers its special
 (missing values, covariates), where reduced precision is most likely to drift.
 """
 
+import signal
+import subprocess  # noqa: S404 - only runs this package's own child process, with a fixed argument list
+import sys
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Self
@@ -20,6 +24,9 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
 _REL_EPS = 1e-9  # guards the relative-error denominator
+
+#: Longest an isolated ONNX run may take before it is killed. A CPU run of a Chronos-2 graph takes seconds.
+ISOLATED_RUN_TIMEOUT_S = 10 * 60
 
 
 class DeviationReport(BaseModel):
@@ -86,6 +93,59 @@ def run_onnx(onnx_path: Path, inputs: Mapping[str, NDArray[np.generic]]) -> NDAr
     return np.asarray(session.run(None, dict(inputs))[0])
 
 
+def run_onnx_isolated(
+    onnx_path: Path,
+    inputs: Mapping[str, NDArray[np.generic]],
+    *,
+    timeout_s: float = ISOLATED_RUN_TIMEOUT_S,
+) -> NDArray[np.floating]:
+    """Run an ONNX graph in a fresh interpreter, so its runtime never shares a process with torch.
+
+    Torch and ONNX Runtime each bring their own thread pools and allocator. Running the graph in the
+    process that just traced it hung silently on a hosted runner. A child process also gives a clear
+    failure when the run is killed (for example by the out-of-memory killer) instead of a vanished job.
+
+    Args:
+        onnx_path: Path to the ONNX weights file.
+        inputs: Named input tensors matching the graph's input names.
+        timeout_s: Seconds the child may run before it is killed.
+
+    Returns:
+        The graph's first output tensor.
+
+    Raises:
+        RuntimeError: If the child exits non-zero. A negative exit code names the signal that killed it.
+
+    The child is killed and the `subprocess.TimeoutExpired` error propagates if it runs longer than `timeout_s`.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        inputs_dir = Path(tmp) / "inputs"
+        inputs_dir.mkdir()
+        for name, array in inputs.items():
+            np.save(inputs_dir / f"{name}.npy", array, allow_pickle=False)
+        output_path = Path(tmp) / "output.npy"
+        completed = subprocess.run(  # noqa: S603 - fixed argument list; no shell, no untrusted input
+            [sys.executable, "-m", __name__, str(onnx_path), str(inputs_dir), str(output_path)],
+            check=False,
+            timeout=timeout_s,
+        )
+        if completed.returncode != 0:
+            if completed.returncode < 0:
+                cause = f"killed by {signal.Signals(-completed.returncode).name} (SIGKILL usually means out of memory)"
+            else:
+                cause = f"exited with code {completed.returncode}"
+            msg = f"Isolated ONNX run of {onnx_path.name} {cause}"
+            raise RuntimeError(msg)
+        return np.load(output_path)
+
+
+def _child_main(argv: list[str]) -> None:
+    """Run one graph from `run_onnx_isolated`'s child process and save its output as `.npy`."""
+    onnx_path, inputs_dir, output_path = argv
+    inputs = {path.stem: np.load(path) for path in Path(inputs_dir).glob("*.npy")}
+    np.save(output_path, run_onnx(Path(onnx_path), inputs))
+
+
 def synthetic_series(length: int, *, seed: int) -> NDArray[np.float32]:
     """Generate one realistic series (trend + seasonal sine + noise).
 
@@ -124,3 +184,7 @@ def inject_nan_gaps(series: NDArray[np.float32], *, gaps: int, gap_length: int, 
     for start in rng.integers(0, max(len(out) - gap_length, 1), size=gaps):
         out[start : start + gap_length] = np.nan
     return out
+
+
+if __name__ == "__main__":
+    _child_main(sys.argv[1:])

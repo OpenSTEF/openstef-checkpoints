@@ -56,7 +56,23 @@ jobs:
           df -h /
           free -h
       - name: Export + verify
-        run: uv run openstef-checkpoints export "${{ matrix.model }}"
+        # Bounds a stuck export well inside the job limit. A local base export takes about two minutes.
+        timeout-minutes: 30
+        run: |
+          # Sample memory every 15 s so a kill near the end still leaves the memory trend in the log.
+          (while true; do echo "$(date -u +%T) $(free -m | awk '/^Mem:/ {print "used " $3 " MiB, available " $7 " MiB"}')"; sleep 15; done) &
+          sampler=$!
+          trap 'kill $sampler' EXIT
+          uv run openstef-checkpoints export "${{ matrix.model }}"
+      - name: Check the kernel log for out-of-memory kills
+        # A process killed by the OOM killer leaves no trace in the job log; the kernel log records it.
+        if: always()
+        run: |
+          if ! sudo dmesg -T > dmesg.txt 2>/dev/null; then
+            echo "dmesg unavailable"
+            exit 0
+          fi
+          grep -iE 'out of memory|oom-kill|killed process' dmesg.txt || echo "no OOM kill in the kernel log"
       - name: Record runner resources after export
         if: always()
         run: |

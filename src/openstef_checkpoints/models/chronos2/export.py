@@ -27,7 +27,7 @@ from torch.onnx import register_custom_op_symbolic, symbolic_helper
 
 from openstef_checkpoints.checkpoint import CheckpointMetadata, ExportedCheckpoint
 from openstef_checkpoints.graph.transforms import export_module, quantize_int8, to_fp16
-from openstef_checkpoints.graph.verify import DeviationReport, inject_nan_gaps, run_onnx, synthetic_series
+from openstef_checkpoints.graph.verify import DeviationReport, inject_nan_gaps, run_onnx_isolated, synthetic_series
 from openstef_checkpoints.memory import log_peak_memory
 from openstef_checkpoints.models.chronos2.config import Chronos2Model, Variant
 from openstef_checkpoints.publish import VariantRecord
@@ -524,7 +524,7 @@ class Chronos2Exporter(BaseModel):
             The deviation between the two, with a precision-appropriate verdict.
         """
         report = DeviationReport.compare(
-            reference, run_onnx(checkpoint.weights_path, dict(inputs)), atol=self.atol, rtol=self.rtol
+            reference, run_onnx_isolated(checkpoint.weights_path, dict(inputs)), atol=self.atol, rtol=self.rtol
         )
         return report.model_copy(update={"within_tolerance": self._passes(report, variant)})
 
