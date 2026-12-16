@@ -4,6 +4,7 @@
 
 """Unit tests for the CLI context and dependency injection."""
 
+import os
 from pathlib import Path
 
 import onnx
@@ -127,6 +128,35 @@ def test_publish_index_lists_only_sizes_on_the_hub(tmp_path: Path, monkeypatch: 
     index = (tmp_path / MODELS["chronos-3-tiny"].repo_name() / "README.md").read_text(encoding="utf-8")
     assert "chronos-3-tiny" in index
     assert "chronos-3-mini" not in index
+
+
+def test_publish_index_sets_the_oidc_resource_before_checking_the_hub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--only-published reads a private repo, so the OIDC resource must be set before files_on_hub runs."""
+    # Arrange
+    monkeypatch.setenv("HF_OIDC_RESOURCE", "unset")
+    monkeypatch.delenv("HF_OIDC_RESOURCE")
+    seen: list[str | None] = []
+
+    def _record_resource(_repo_id: str, _paths: list[str]) -> bool:
+        seen.append(os.environ.get("HF_OIDC_RESOURCE"))
+        return True
+
+    monkeypatch.setattr(cli_module, "files_on_hub", _record_resource)
+    context = _context()
+    expected = context.settings.repo_id(MODELS["chronos-3-tiny"].repo_name())
+
+    # Act
+    result = runner.invoke(
+        app,
+        ["publish-index", "--model", "chronos-3-tiny", "--only-published", "--dry-run", "--out", str(tmp_path)],
+        obj=context,
+    )
+
+    # Assert
+    assert result.exit_code == 0
+    assert seen == [expected]
 
 
 def test_publish_index_exits_when_no_listed_size_is_on_the_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
