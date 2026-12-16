@@ -2,34 +2,34 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Stall detection for long export stages."""
+"""Stall detection for long export runs."""
 
 import faulthandler
-import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-
-logger = logging.getLogger(__name__)
 
 
 @contextmanager
-def stage_watchdog(stage: str, timeout_s: float) -> Iterator[None]:
-    """Dump every thread's stack and exit the process if the stage runs longer than `timeout_s`.
+def stall_watchdog(stall_s: float) -> Iterator[Callable[[], None]]:
+    """Dump every thread's stack and exit the process if no progress is reported for `stall_s` seconds.
 
     A native call that stalls (such as an ONNX Runtime session) never raises, so the CI job would
-    otherwise sit until its own timeout with no trace of where it stopped. `faulthandler` dumps from
-    a C-level timer thread, so the dump still appears when the Python interpreter itself is blocked.
+    otherwise sit until its own timeout with no trace of where it stopped. The check is a silence
+    timer, not a budget: a long run stays alive as long as it keeps calling `beat`. `faulthandler`
+    dumps from a C-level timer thread, so the dump still appears when the interpreter is blocked.
 
     Args:
-        stage: Label logged when the watchdog is armed, so the stack dump that follows can be matched to a stage.
-        timeout_s: Seconds the stage may run before the process is killed with exit code 1.
+        stall_s: Longest silent stretch, in seconds, allowed between two calls to `beat`.
 
     Yields:
-        Nothing; wraps the body of the stage.
+        The `beat` callable. Call it at each point where work visibly advances.
     """
-    logger.info("Watchdog armed for %s (%.0f s)", stage, timeout_s)
-    faulthandler.dump_traceback_later(timeout_s, repeat=False, exit=True)
+
+    def beat() -> None:
+        faulthandler.dump_traceback_later(stall_s, repeat=False, exit=True)
+
+    beat()
     try:
-        yield
+        yield beat
     finally:
         faulthandler.cancel_dump_traceback_later()
