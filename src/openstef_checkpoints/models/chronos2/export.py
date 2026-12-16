@@ -30,6 +30,7 @@ from openstef_checkpoints.graph.verify import DeviationReport, inject_nan_gaps, 
 from openstef_checkpoints.memory import log_peak_memory
 from openstef_checkpoints.models.chronos2.config import Chronos2Model, Variant
 from openstef_checkpoints.publish import VariantRecord
+from openstef_checkpoints.watchdog import stage_watchdog
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +223,10 @@ class Chronos2Exporter(BaseModel):
     #: quantisation (a degenerate model lands well above 50%) still fails.
     INT8_REL_MEAN_BUDGET: ClassVar[float] = 0.20
 
+    #: Seconds one export stage may run before the watchdog kills the process. A normal stage takes minutes;
+    #: a stall (seen as a silent hang in verify on a hosted runner) is dumped with stacks and fails the job.
+    STAGE_TIMEOUT_S: ClassVar[float] = 30 * 60
+
     model: Chronos2Model = Field(description="The Chronos-2 size to export.")
     out_dir: Path = Field(description="Directory for the `.onnx` files and their metadata files.")
     device: str | None = Field(
@@ -298,15 +303,19 @@ class Chronos2Exporter(BaseModel):
         log_peak_memory("model load and responsiveness check")
         bases: dict[bool, Path] = {}
         for static in sorted({v.static for v in variants}):
-            bases[static] = self._export_base(static=static)
-            log_peak_memory(f"{'static' if static else 'dynamic'} base export")
+            label = f"{'static' if static else 'dynamic'} base export"
+            with stage_watchdog(label, self.STAGE_TIMEOUT_S):
+                bases[static] = self._export_base(static=static)
+            log_peak_memory(label)
         results: list[VariantResult] = []
         for variant in variants:
-            weights = self._materialise(variant, base=bases[variant.static])
+            with stage_watchdog(f"materialising {variant.precision}", self.STAGE_TIMEOUT_S):
+                weights = self._materialise(variant, base=bases[variant.static])
             log_peak_memory(f"materialising {weights.name}")
             checkpoint = ExportedCheckpoint(weights_path=weights, metadata=self._metadata(variant))
             checkpoint.write_metadata()
-            deviation = self._verify(checkpoint, variant)
+            with stage_watchdog(f"verifying {weights.name}", self.STAGE_TIMEOUT_S):
+                deviation = self._verify(checkpoint, variant)
             log_peak_memory(f"verifying {weights.name}")
             logger.info(
                 "%s: max_abs=%.4g within_tolerance=%s", weights.name, deviation.max_abs, deviation.within_tolerance
