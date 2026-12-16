@@ -115,4 +115,5 @@ jobs:
       - name: Publish the family README (OIDC trusted publishing)
         # Keep the --model list in step with the export matrix above. Large is always listed; it is
         # dropped when absent from the Hub, so an index run without include_large keeps an earlier large.
+        # On push `inputs.dry_run` is empty, so the README is published for real; that is the point of the push trigger.
         run: uv run openstef-checkpoints publish-index --model chronos-3-tiny --model chronos-3-mini --model chronos-3-small --model chronos-3-base --model chronos-3-large --only-published --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}
