@@ -2,15 +2,25 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Build, verify, and publish the Chronos-3 checkpoints. Manual dispatch only, so an export
-# is always a deliberate act. Mirrors export-chronos2.yml; kept separate so the Chronos-2
+# Build, verify, and publish the Chronos-3 checkpoints. Exports run on manual dispatch only, so an
+# export is always a deliberate act. Mirrors export-chronos2.yml; kept separate so the Chronos-2
 # job stays unchanged.
+#
+# A push to main that touches what the family README is rendered from refreshes only that README
+# (publish-index). It never exports or uploads weights.
 #
 # `dry_run` defaults to true: a dispatch builds, verifies, and reports what it *would*
 # publish without uploading. Uncheck it to publish.
 name: export-chronos3
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/export-chronos3.yml"
+      - "src/openstef_checkpoints/cli.py"
+      - "src/openstef_checkpoints/publish.py"
+      - "src/openstef_checkpoints/models/chronos3/**"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -28,6 +38,8 @@ on:
 
 jobs:
   export:
+    # Dispatch only: a push refreshes the README and must not re-export weights.
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     # Only the large size needs more disk and RAM than the hosted runner; the other sizes stay on ubuntu-latest.
     runs-on: ${{ matrix.model == 'chronos-3-large' && inputs.large_runner || 'ubuntu-latest' }}
     # Bounds a hung export (seen on chronos-3-small at process shutdown) so it fails instead of holding a runner.
@@ -72,6 +84,7 @@ jobs:
   publish-index:
     # Runs after the export jobs even when some fail, so sizes that did publish reach the family README.
     # --only-published lists only sizes whose weights are on the Hub, so a partial run keeps earlier runs' sizes.
+    # Also runs on push, where export is skipped; !cancelled() lets it run in both cases.
     needs: export
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
