@@ -210,6 +210,7 @@ class Manifest(BaseModel):
             provenance=self.provenance,
             window=self.window,
             variants=self.publishable,
+            has_static=any(record.static_shapes for record in self.publishable),
         )
 
 

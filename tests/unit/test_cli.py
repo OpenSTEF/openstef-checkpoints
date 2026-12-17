@@ -77,6 +77,23 @@ def test_select_variants_rejects_int8_for_chronos3() -> None:
         cli_module._select_variants(chronos3, ["int8-dynamic"])
 
 
+def test_select_variants_omits_static_for_base_but_keeps_it_for_tiny() -> None:
+    """Base ships dynamic only, so its default matrix and a static request exclude static; tiny keeps static."""
+    # Arrange
+    base = MODELS["chronos-3-base"]
+    tiny = MODELS["chronos-3-tiny"]
+
+    # Act
+    base_default = [variant.name for variant in cli_module._select_variants(base, None)]
+    tiny_default = [variant.name for variant in cli_module._select_variants(tiny, None)]
+
+    # Assert
+    assert base_default == ["fp32-dynamic"]  # the static variant is not part of base's matrix
+    assert "fp32-static" in tiny_default
+    with pytest.raises(typer.Exit):
+        cli_module._select_variants(base, ["fp32-static"])
+
+
 def test_commands_use_the_injected_context() -> None:
     """A command resolves models from the injected context, not a module global."""
     empty = CliContext(settings=Settings(), models={})

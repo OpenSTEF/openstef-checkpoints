@@ -14,6 +14,8 @@ No torch import here, so the CLI can list and size variants without the source-m
 from pathlib import Path
 from typing import ClassVar, override
 
+from pydantic import Field
+
 from openstef_checkpoints.models.chronos2.config import Chronos2Model, Variant
 
 
@@ -23,6 +25,12 @@ class Chronos3Model(Chronos2Model):
     Text steering is not part of the exported graph: the text-embedding inputs need a separate
     embedding model, so the graph runs the numeric path only.
     """
+
+    static_export: bool = Field(
+        default=True,
+        description="Whether to also publish the fixed-shape (static) variant. False for sizes whose static "
+        "graph needs too much memory to load in ONNX Runtime; those ship the dynamic variant only.",
+    )
 
     #: Model-card template for Chronos-3 checkpoints, one per size.
     CARD_TEMPLATE: ClassVar[Path] = Path(__file__).parent / "card.md.jinja"
@@ -38,6 +46,17 @@ class Chronos3Model(Chronos2Model):
         Variant(precision="fp32", static=True),
         Variant(precision="fp32", static=False),
     )
+
+    @override
+    def variants(self) -> tuple[Variant, ...]:
+        """The default matrix, without the static variant when this size does not publish one.
+
+        Returns:
+            `DEFAULT_VARIANTS`, minus the static variants if `static_export` is False.
+        """
+        if self.static_export:
+            return self.DEFAULT_VARIANTS
+        return tuple(variant for variant in self.DEFAULT_VARIANTS if not variant.static)
 
     @override
     def repo_name(self) -> str:

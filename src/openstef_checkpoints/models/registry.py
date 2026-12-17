@@ -21,8 +21,10 @@ CHRONOS2_SMALL = Chronos2Model(slug="chronos-2-small", source_model_id="autogluo
 CHRONOS3_TINY = Chronos3Model(slug="chronos-3-tiny", source_model_id="amazon/chronos-3-tiny")
 CHRONOS3_MINI = Chronos3Model(slug="chronos-3-mini", source_model_id="amazon/chronos-3-mini")
 CHRONOS3_SMALL = Chronos3Model(slug="chronos-3-small", source_model_id="amazon/chronos-3-small")
-CHRONOS3_BASE = Chronos3Model(slug="chronos-3-base", source_model_id="amazon/chronos-3-base")
-CHRONOS3_LARGE = Chronos3Model(slug="chronos-3-large", source_model_id="amazon/chronos-3-large")
+# Base and large ship dynamic only: their static graphs peak at ~12 GB in ONNX Runtime's graph optimizer,
+# against ~2 GB for the dynamic graph, and the static variant is only a performance option.
+CHRONOS3_BASE = Chronos3Model(slug="chronos-3-base", source_model_id="amazon/chronos-3-base", static_export=False)
+CHRONOS3_LARGE = Chronos3Model(slug="chronos-3-large", source_model_id="amazon/chronos-3-large", static_export=False)
 
 MODELS: dict[str, Chronos2Model] = {
     model.slug: model

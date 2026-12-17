@@ -96,6 +96,36 @@ def test_card_describes_the_static_shape() -> None:
     assert "60 days at 15-minute resolution" in card  # 5760 steps * 15 min
 
 
+def test_card_for_dynamic_only_size_omits_static_claims() -> None:
+    """A size that publishes only the dynamic variant says so and drops the static-only wording."""
+    # Arrange
+    manifest = Manifest(
+        slug="chronos-3-base",
+        repo_id="OpenSTEF/chronos-3-onnx",
+        provenance=_manifest().provenance,
+        window=ExportWindow(context_length=5760, horizon_length=672, resolution_minutes=15),
+        variants=[
+            VariantRecord(
+                filename="chronos-3-base_dynamic.onnx",
+                precision="fp32",
+                static_shapes=False,
+                max_abs=1e-5,
+                within_tolerance=True,
+                publish=True,
+            )
+        ],
+    )
+
+    # Act
+    card = manifest.render_card(Chronos3Model.CARD_TEMPLATE, source_license="apache-2.0", folder=None)
+
+    # Assert
+    assert "ships **dynamic fp32** only" in card
+    assert "static fp32" not in card  # the deployment-target guidance would point at a file that does not exist
+    assert "Static and dynamic variants" not in card
+    assert "a dynamic shape variant at fp32 precision" in card
+
+
 def test_card_names_the_folder_of_a_shared_repo() -> None:
     """A size in a shared repo says which folder it lives in, so its relative file paths make sense."""
     card = _manifest().render_card(Chronos3Model.CARD_TEMPLATE, source_license="apache-2.0", folder="chronos-2")

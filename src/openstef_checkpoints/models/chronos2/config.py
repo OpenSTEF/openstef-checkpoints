@@ -115,6 +115,14 @@ class Chronos2Model(BaseModel):
         horizon_steps = self.horizon_days * self.steps_per_day
         return -(-horizon_steps // self.OUTPUT_PATCH_SIZE)
 
+    def variants(self) -> tuple[Variant, ...]:
+        """The variant matrix this size exports and publishes by default.
+
+        Returns:
+            `DEFAULT_VARIANTS`, unless a subclass narrows it.
+        """
+        return self.DEFAULT_VARIANTS
+
     def weights_name(self, variant: Variant) -> str:
         """Weights filename for a variant, e.g. `chronos-2_static_int8.onnx`.
 

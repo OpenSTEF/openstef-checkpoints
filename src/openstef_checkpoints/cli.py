@@ -86,9 +86,9 @@ def _select_variants(model: Chronos2Model, names: list[str] | None) -> list[Vari
     Raises:
         Exit: If any name is not in the model's matrix.
     """
-    by_name = {variant.name: variant for variant in model.DEFAULT_VARIANTS}
+    by_name = {variant.name: variant for variant in model.variants()}
     if not names:
-        return list(model.DEFAULT_VARIANTS)
+        return list(model.variants())
     unknown = [name for name in names if name not in by_name]
     if unknown:
         console.print(f"[red]Unknown variant(s)[/]: {', '.join(unknown)}. Known: {', '.join(by_name)}")
@@ -119,7 +119,7 @@ def list_variants(ctx: typer.Context) -> None:
     for column in ("Model", "Repo", "Variant file", "Precision", "Static"):
         table.add_column(column)
     for model in cli.models.values():
-        for variant in model.DEFAULT_VARIANTS:
+        for variant in model.variants():
             table.add_row(
                 model.slug,
                 cli.settings.repo_id(model.repo_name()),
@@ -315,7 +315,7 @@ def publish_index(
             slug=config.slug,
             folder=config.folder() or config.slug,
             source_model_id=config.source_model_id,
-            filenames=[config.weights_name(variant) for variant in config.DEFAULT_VARIANTS if variant.publish],
+            filenames=[config.weights_name(variant) for variant in config.variants() if variant.publish],
         )
         for config in configs
     ]
