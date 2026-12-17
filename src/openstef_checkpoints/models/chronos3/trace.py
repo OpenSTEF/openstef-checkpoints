@@ -159,6 +159,22 @@ def context_scale_features_dynamic(context: torch.Tensor, scale: torch.Tensor) -
     return torch.log((torch.stack(features, dim=-1) / denom).clamp_min(1e-3))
 
 
+def visible_text_dynamic(mask: torch.Tensor) -> torch.Tensor:
+    """Upstream `_visible` as elementwise ops, so the traced graph has no data-dependent shape math.
+
+    Upstream assigns `visible[~visible.any(dim=1), 0] = True`, which traces to `NonZero` feeding a
+    `Where` with a shape-derived condition. ORT's CUDA partitioner cannot place that `Where` (see the
+    `transformer_memcpy` failure on base). Here the same slot is set through a broadcast mask.
+
+    Returns:
+        Boolean (B, L) mask of visible text slots; rows with none keep slot 0 visible.
+    """
+    visible = mask.to(torch.bool)
+    row_empty = ~visible.any(dim=1, keepdim=True)
+    first_slot = torch.arange(visible.shape[1], device=visible.device) == 0
+    return visible | (row_empty & first_slot)
+
+
 class _Graph(Protocol):
     """The slice of the TorchScript graph builder the symbolics use."""
 
@@ -239,6 +255,7 @@ def trace_scope(model: Chronos3Model, *, opset: int, num_quantiles: int) -> Iter
     with (
         patch.object(model_cls, "_prepare_patched_context", _prepare_patched_context_dynamic),
         patch.object(text_layers, "context_scale_features", context_scale_features_dynamic),
+        patch.object(text_layers, "_visible", visible_text_dynamic),
         patch.object(upstream_model, "_first_observed_position", _first_observed_position_traceable),
     ):
         register_custom_op_symbolic(_CUMMAX_OP, _cummax_symbolic(num_quantiles), opset)
