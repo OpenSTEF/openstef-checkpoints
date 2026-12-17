@@ -28,7 +28,7 @@ from torch.onnx import register_custom_op_symbolic, symbolic_helper
 from openstef_checkpoints.checkpoint import CheckpointMetadata, ExportedCheckpoint
 from openstef_checkpoints.graph.transforms import export_module, quantize_int8, to_fp16
 from openstef_checkpoints.graph.verify import DeviationReport, inject_nan_gaps, run_onnx_isolated, synthetic_series
-from openstef_checkpoints.memory import log_peak_memory
+from openstef_checkpoints.memory import log_peak_memory, release_heap_to_os
 from openstef_checkpoints.models.chronos2.config import Chronos2Model, Variant
 from openstef_checkpoints.publish import VariantRecord
 from openstef_checkpoints.watchdog import stall_watchdog
@@ -316,6 +316,7 @@ class Chronos2Exporter(BaseModel):
             references = {static: self._verify_reference(static=static) for static in bases}
             metadata = {variant: self._metadata(variant) for variant in variants}
             self._release_torch_model()
+            log_peak_memory("releasing the torch model")
             results: list[VariantResult] = []
             for variant in variants:
                 weights = self._materialise(variant, base=bases[variant.static])
@@ -337,11 +338,13 @@ class Chronos2Exporter(BaseModel):
         """Drop the torch model so its weights can be freed before ONNX verification runs.
 
         Only the cached torch objects are removed. The sizing scalars are already cached, so nothing
-        reloads the model afterwards.
+        reloads the model afterwards. The heap is trimmed too: freed pages otherwise stay mapped to the
+        parent, and the isolated verify child would start on top of them.
         """
         for name in ("_wrapper", "_chronos_config", "_inner"):
             self.__dict__.pop(name, None)
         gc.collect()
+        release_heap_to_os()
 
     def _reference(self, inputs: Mapping[str, NDArray[np.generic]]) -> NDArray[np.floating]:
         """Run the torch wrapper on named inputs and return its output as a numpy array.
