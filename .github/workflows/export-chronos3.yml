@@ -40,8 +40,6 @@ jobs:
   export:
     # Dispatch only: a push refreshes the README and must not re-export weights.
     if: ${{ github.event_name == 'workflow_dispatch' }}
-    # chronos-3-base is left out: its export step is cancelled by the hosted runner during verify, reproducibly.
-    # Add it back only once that is fixed.
     # Only the large size needs more disk and RAM than the hosted runner; the other sizes stay on ubuntu-latest.
     runs-on: ${{ matrix.model == 'chronos-3-large' && inputs.large_runner || 'ubuntu-latest' }}
     # Bounds a hung export (seen on chronos-3-small at process shutdown) so it fails instead of holding a runner.
@@ -55,7 +53,7 @@ jobs:
       matrix:
         # Tiny, mini, small, and base always run; large is added only on a manual dispatch with
         # include_large. Large comes last so a failing large run still leaves the others published.
-        model: ${{ fromJSON(inputs.include_large && '["chronos-3-tiny","chronos-3-mini","chronos-3-small","chronos-3-large"]' || '["chronos-3-tiny","chronos-3-mini","chronos-3-small"]') }}
+        model: ${{ fromJSON(inputs.include_large && '["chronos-3-tiny","chronos-3-mini","chronos-3-small","chronos-3-base","chronos-3-large"]' || '["chronos-3-tiny","chronos-3-mini","chronos-3-small","chronos-3-base"]') }}
     permissions:
       id-token: write # mint the GitHub OIDC token for the HF trusted-publishing exchange
       contents: read
@@ -118,4 +116,4 @@ jobs:
         # Keep the --model list in step with the export matrix above. Large is always listed; it is
         # dropped when absent from the Hub, so an index run without include_large keeps an earlier large.
         # On push `inputs.dry_run` is empty, so the README is published for real; that is the point of the push trigger.
-        run: uv run openstef-checkpoints publish-index --model chronos-3-tiny --model chronos-3-mini --model chronos-3-small --model chronos-3-large --only-published --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: uv run openstef-checkpoints publish-index --model chronos-3-tiny --model chronos-3-mini --model chronos-3-small --model chronos-3-base --model chronos-3-large --only-published --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}

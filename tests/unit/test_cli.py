@@ -77,21 +77,31 @@ def test_select_variants_rejects_int8_for_chronos3() -> None:
         cli_module._select_variants(chronos3, ["int8-dynamic"])
 
 
-def test_select_variants_omits_static_for_base_but_keeps_it_for_tiny() -> None:
-    """Base ships dynamic only, so its default matrix and a static request exclude static; tiny keeps static."""
+@pytest.mark.parametrize("slug", ["chronos-3-small", "chronos-3-base"])
+def test_select_variants_omits_static_for_dynamic_only_sizes(slug: str) -> None:
+    """Small and base ship dynamic only, so their default matrix and a static request exclude static."""
     # Arrange
-    base = MODELS["chronos-3-base"]
+    size = MODELS[slug]
+
+    # Act
+    default = [variant.name for variant in cli_module._select_variants(size, None)]
+
+    # Assert
+    assert default == ["fp32-dynamic"]  # the static variant is not part of this size's matrix
+    with pytest.raises(typer.Exit):
+        cli_module._select_variants(size, ["fp32-static"])
+
+
+def test_select_variants_keeps_static_for_tiny() -> None:
+    """Tiny still publishes the static variant, so its default matrix includes it."""
+    # Arrange
     tiny = MODELS["chronos-3-tiny"]
 
     # Act
-    base_default = [variant.name for variant in cli_module._select_variants(base, None)]
-    tiny_default = [variant.name for variant in cli_module._select_variants(tiny, None)]
+    default = [variant.name for variant in cli_module._select_variants(tiny, None)]
 
     # Assert
-    assert base_default == ["fp32-dynamic"]  # the static variant is not part of base's matrix
-    assert "fp32-static" in tiny_default
-    with pytest.raises(typer.Exit):
-        cli_module._select_variants(base, ["fp32-static"])
+    assert "fp32-static" in default
 
 
 def test_commands_use_the_injected_context() -> None:
