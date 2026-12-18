@@ -24,4 +24,5 @@ def test_current_rss_mib_drops_when_large_array_is_freed() -> None:
     # Assert
     assert loaded - before > 200, "allocation did not show up in current RSS"
     assert loaded - after > 200, "freed memory did not drop out of current RSS"
-    assert peak_rss_mib() >= loaded, "peak RSS must keep the high-water mark"
+    # ru_maxrss and /proc/self/statm are sampled differently, so allow slack; a reset peak would drop ~256 MiB.
+    assert peak_rss_mib() >= loaded - 16, "peak RSS must keep the high-water mark"
