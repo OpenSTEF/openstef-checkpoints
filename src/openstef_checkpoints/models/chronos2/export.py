@@ -10,6 +10,7 @@ export (fp32 first, then the fp16 and int8 variants derived from it). Needs torc
 chronos, so it is imported only when an export runs.
 """
 
+import gc
 import logging
 from collections.abc import Mapping, Sequence
 from functools import cached_property
@@ -26,10 +27,11 @@ from torch.onnx import register_custom_op_symbolic, symbolic_helper
 
 from openstef_checkpoints.checkpoint import CheckpointMetadata, ExportedCheckpoint
 from openstef_checkpoints.graph.transforms import export_module, quantize_int8, to_fp16
-from openstef_checkpoints.graph.verify import DeviationReport, inject_nan_gaps, run_onnx, synthetic_series
-from openstef_checkpoints.memory import log_peak_memory
+from openstef_checkpoints.graph.verify import DeviationReport, inject_nan_gaps, run_onnx_isolated, synthetic_series
+from openstef_checkpoints.memory import log_peak_memory, release_heap_to_os
 from openstef_checkpoints.models.chronos2.config import Chronos2Model, Variant
 from openstef_checkpoints.publish import VariantRecord
+from openstef_checkpoints.watchdog import stall_watchdog
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +224,11 @@ class Chronos2Exporter(BaseModel):
     #: quantisation (a degenerate model lands well above 50%) still fails.
     INT8_REL_MEAN_BUDGET: ClassVar[float] = 0.20
 
+    #: Longest silent stretch, in seconds, between two progress points in an export. The largest
+    #: silent step is one torch trace or ONNX Runtime call; a stall in one (seen as a silent hang at
+    #: verify on a hosted runner) is dumped with stacks and fails the job.
+    STALL_TIMEOUT_S: ClassVar[float] = 10 * 60
+
     model: Chronos2Model = Field(description="The Chronos-2 size to export.")
     out_dir: Path = Field(description="Directory for the `.onnx` files and their metadata files.")
     device: str | None = Field(
@@ -262,17 +269,17 @@ class Chronos2Exporter(BaseModel):
             logger.warning("Context %d exceeds model max %d; clamping", self.model.context_length, model_max)
         return min(self.model.context_length, model_max)
 
-    @property
+    @cached_property
     def _output_patch_size(self) -> int:
         """The model's output patch length, in steps."""
         return int(self._chronos_config.output_patch_size)
 
-    @property
+    @cached_property
     def _native_quantiles(self) -> list[float]:
         """The model's native quantile grid."""
         return [float(q) for q in self._chronos_config.quantiles]
 
-    @property
+    @cached_property
     def _horizon(self) -> int:
         """Horizon length in steps: a whole number of output patches."""
         return self.model.num_output_patches * self._output_patch_size
@@ -294,25 +301,50 @@ class Chronos2Exporter(BaseModel):
             One result per variant, in the order given. The caller decides what to publish,
             from `variant.publish` and the deviation verdict.
         """
-        self._assert_responsive()
-        log_peak_memory("model load and responsiveness check")
-        bases: dict[bool, Path] = {}
-        for static in sorted({v.static for v in variants}):
-            bases[static] = self._export_base(static=static)
-            log_peak_memory(f"{'static' if static else 'dynamic'} base export")
-        results: list[VariantResult] = []
-        for variant in variants:
-            weights = self._materialise(variant, base=bases[variant.static])
-            log_peak_memory(f"materialising {weights.name}")
-            checkpoint = ExportedCheckpoint(weights_path=weights, metadata=self._metadata(variant))
-            checkpoint.write_metadata()
-            deviation = self._verify(checkpoint, variant)
-            log_peak_memory(f"verifying {weights.name}")
-            logger.info(
-                "%s: max_abs=%.4g within_tolerance=%s", weights.name, deviation.max_abs, deviation.within_tolerance
-            )
-            results.append(VariantResult(variant=variant, checkpoint=checkpoint, deviation=deviation))
+        with stall_watchdog(self.STALL_TIMEOUT_S) as beat:
+            self._assert_responsive()
+            log_peak_memory("model load and responsiveness check")
+            beat()
+            bases: dict[bool, Path] = {}
+            for static in sorted({v.static for v in variants}):
+                label = f"{'static' if static else 'dynamic'} base export"
+                bases[static] = self._export_base(static=static)
+                log_peak_memory(label)
+                beat()
+            # Everything that needs the torch model is computed before it is released: the verify
+            # references and the metadata (which reads the loaded config). Verify then runs on ONNX alone.
+            references = {static: self._verify_reference(static=static) for static in bases}
+            metadata = {variant: self._metadata(variant) for variant in variants}
+            self._release_torch_model()
+            log_peak_memory("releasing the torch model")
+            results: list[VariantResult] = []
+            for variant in variants:
+                weights = self._materialise(variant, base=bases[variant.static])
+                log_peak_memory(f"materialising {weights.name}")
+                beat()
+                checkpoint = ExportedCheckpoint(weights_path=weights, metadata=metadata[variant])
+                checkpoint.write_metadata()
+                inputs, reference = references[variant.static]
+                deviation = self._verify(checkpoint, variant, inputs, reference)
+                log_peak_memory(f"verifying {weights.name}")
+                beat()
+                logger.info(
+                    "%s: max_abs=%.4g within_tolerance=%s", weights.name, deviation.max_abs, deviation.within_tolerance
+                )
+                results.append(VariantResult(variant=variant, checkpoint=checkpoint, deviation=deviation))
         return results
+
+    def _release_torch_model(self) -> None:
+        """Drop the torch model so its weights can be freed before ONNX verification runs.
+
+        Only the cached torch objects are removed. The sizing scalars are already cached, so nothing
+        reloads the model afterwards. The heap is trimmed too: freed pages otherwise stay mapped to the
+        parent, and the isolated verify child would start on top of them.
+        """
+        for name in ("_wrapper", "_chronos_config", "_inner"):
+            self.__dict__.pop(name, None)
+        gc.collect()
+        release_heap_to_os()
 
     def _reference(self, inputs: Mapping[str, NDArray[np.generic]]) -> NDArray[np.floating]:
         """Run the torch wrapper on named inputs and return its output as a numpy array.
@@ -467,8 +499,23 @@ class Chronos2Exporter(BaseModel):
             max_covariates=self.model.max_covariates(variant),
         )
 
-    def _verify(self, checkpoint: ExportedCheckpoint, variant: Variant) -> DeviationReport:
-        """Compare the variant's ONNX output to the torch reference on representative inputs.
+    def _verify_reference(self, *, static: bool) -> tuple[dict[str, NDArray[np.generic]], NDArray[np.floating]]:
+        """Build the verify inputs for one static setting and the torch output on them.
+
+        Returns:
+            The named inputs shared by every variant of that setting, and the torch reference output.
+        """
+        inputs = self._representative_inputs(covariate_rows=self.model.static_covariates if static else 1, seed=1)
+        return inputs, self._reference(inputs)
+
+    def _verify(
+        self,
+        checkpoint: ExportedCheckpoint,
+        variant: Variant,
+        inputs: Mapping[str, NDArray[np.generic]],
+        reference: NDArray[np.floating],
+    ) -> DeviationReport:
+        """Compare the variant's ONNX output to the torch reference on the same inputs.
 
         fp32/fp16 use the tight elementwise gate. int8 quantisation produces occasional large
         pointwise drift that the elementwise gate rejects even when the model is faithful overall,
@@ -479,11 +526,8 @@ class Chronos2Exporter(BaseModel):
         Returns:
             The deviation between the two, with a precision-appropriate verdict.
         """
-        inputs = self._representative_inputs(
-            covariate_rows=self.model.static_covariates if variant.static else 1, seed=1
-        )
         report = DeviationReport.compare(
-            self._reference(inputs), run_onnx(checkpoint.weights_path, inputs), atol=self.atol, rtol=self.rtol
+            reference, run_onnx_isolated(checkpoint.weights_path, dict(inputs)), atol=self.atol, rtol=self.rtol
         )
         return report.model_copy(update={"within_tolerance": self._passes(report, variant)})
 

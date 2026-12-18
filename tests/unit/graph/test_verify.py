@@ -2,12 +2,22 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Unit tests for the output comparison and the test-series helpers."""
+"""Unit tests for the output comparison, the isolated ONNX run, and the test-series helpers."""
+
+from pathlib import Path
 
 import numpy as np
+import onnx
 import pytest
+from onnx import TensorProto, helper
 
-from openstef_checkpoints.graph.verify import DeviationReport, inject_nan_gaps, synthetic_series
+from openstef_checkpoints.graph.verify import (
+    DeviationReport,
+    inject_nan_gaps,
+    run_onnx,
+    run_onnx_isolated,
+    synthetic_series,
+)
 
 
 def test_identical_outputs_are_within_tolerance() -> None:
@@ -57,3 +67,28 @@ def test_inject_nan_gaps_adds_missing_and_preserves_source() -> None:
     assert not np.isnan(series).any()
     assert 1 <= np.isnan(gapped).sum() <= 15  # up to 3 gaps of 5 (may overlap)
     assert not np.isnan(inject_nan_gaps(series, gaps=0, gap_length=5, seed=0)).any()
+
+
+def _write_doubling_graph(path: Path) -> Path:
+    """Write a one-node ONNX graph computing y = 2 * x, for exercising the ONNX runner."""
+    x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [None, 3])
+    y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [None, 3])
+    two = helper.make_tensor("two", TensorProto.FLOAT, [1], [2.0])
+    node = helper.make_node("Mul", ["x", "two"], ["y"])
+    graph = helper.make_graph([node], "doubling", [x], [y], initializer=[two])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)]), path)
+    return path
+
+
+def test_run_onnx_isolated_matches_in_process_run(tmp_path: Path) -> None:
+    """The child-process run returns the same output as running the graph in this process."""
+    model = _write_doubling_graph(tmp_path / "doubling.onnx")
+    inputs = {"x": np.arange(6, dtype=np.float32).reshape(2, 3)}
+    np.testing.assert_array_equal(run_onnx_isolated(model, inputs), run_onnx(model, inputs))
+
+
+def test_run_onnx_isolated_raises_when_the_child_fails(tmp_path: Path) -> None:
+    """A child that cannot load its graph fails the run with its exit code, not a silent empty result."""
+    missing = tmp_path / "missing.onnx"
+    with pytest.raises(RuntimeError, match="exited with code"):
+        run_onnx_isolated(missing, {"x": np.zeros((1, 3), dtype=np.float32)})

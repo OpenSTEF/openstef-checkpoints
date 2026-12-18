@@ -86,9 +86,9 @@ def _select_variants(model: Chronos2Model, names: list[str] | None) -> list[Vari
     Raises:
         Exit: If any name is not in the model's matrix.
     """
-    by_name = {variant.name: variant for variant in model.DEFAULT_VARIANTS}
+    by_name = {variant.name: variant for variant in model.variants()}
     if not names:
-        return list(model.DEFAULT_VARIANTS)
+        return list(model.variants())
     unknown = [name for name in names if name not in by_name]
     if unknown:
         console.print(f"[red]Unknown variant(s)[/]: {', '.join(unknown)}. Known: {', '.join(by_name)}")
@@ -119,7 +119,7 @@ def list_variants(ctx: typer.Context) -> None:
     for column in ("Model", "Repo", "Variant file", "Precision", "Static"):
         table.add_column(column)
     for model in cli.models.values():
-        for variant in model.DEFAULT_VARIANTS:
+        for variant in model.variants():
             table.add_row(
                 model.slug,
                 cli.settings.repo_id(model.repo_name()),
@@ -307,13 +307,15 @@ def publish_index(
         raise typer.Exit(code=1)
     repo_name = repo_names.pop()
     target = cli.settings.repo_id(repo_name)
+    # Set before the --only-published reads: a private repo answers 401 without the OIDC token.
+    os.environ.setdefault("HF_OIDC_RESOURCE", target)
 
     entries = [
         IndexEntry(
             slug=config.slug,
             folder=config.folder() or config.slug,
             source_model_id=config.source_model_id,
-            filenames=[config.weights_name(variant) for variant in config.DEFAULT_VARIANTS if variant.publish],
+            filenames=[config.weights_name(variant) for variant in config.variants() if variant.publish],
         )
         for config in configs
     ]
@@ -344,7 +346,6 @@ def publish_index(
     if dry_run:
         console.print(f"[cyan]\\[dry-run][/] would publish the index README to [bold]{target}[/] (root). No upload.")
         return
-    os.environ.setdefault("HF_OIDC_RESOURCE", target)
     console.print(f"Publishing the index README to [bold]{target}[/] ...")
     url = publish_repo(target, index_dir, allow_patterns=[CARD_NAME], private=private, create=create_repo)
     console.print(f"[green]Published[/] {url}")

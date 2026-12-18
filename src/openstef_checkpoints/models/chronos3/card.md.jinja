@@ -39,16 +39,29 @@ publishing.
 | `{{ v.filename }}` | {{ v.precision }} | {{ "yes" if v.static_shapes else "no" }} | {{ "%.4g"|format(v.max_abs) }} |
 {% endfor %}
 
+{% if has_static %}
 Pick by deployment target: **static fp32** is the portable, CoreML-eligible default; **dynamic fp32**
 when context or horizon must vary. Chronos-3 ships no int8 variant: quantised outputs drifted too far
 per element to publish.
+{% else %}
+This size ships **dynamic fp32** only. A static graph of this size needs several times the memory of the
+dynamic one to load in ONNX Runtime, so no static variant is published. Chronos-3 ships no int8 variant:
+quantised outputs drifted too far per element to publish.
+{% endif %}
 
+{% if has_static %}
 ## Static and dynamic variants
 
 The dynamic variants leave the input axes free, so the context length, horizon, and number of covariate
 series can vary at run time. The static variants freeze every axis to a fixed size. That is what makes
 them eligible for CoreML and quicker to load, at the cost of only accepting the one window they were
 built for.
+{% else %}
+## Dynamic variant
+
+The dynamic variant leaves the input axes free, so the context length, horizon, and number of covariate
+series can vary at run time.
+{% endif %}
 {% if window.max_horizon_length %}
 
 The dynamic variants accept a forecast horizon up to {{ window.max_horizon_length }} steps ({{ (window.max_horizon_length * window.resolution_minutes / 1440)|round|int }} days). Their graphs are exported at {{ window.horizon_length }} steps, and the output axis is free at run time.
@@ -102,8 +115,7 @@ above. It makes the context preparation and the frame's scale features independe
 length, so the graph runs at any context length the variant allows. It lowers `cummax` over the quantile
 axis to an exact prefix-maximum built from standard ONNX ops, and `sort` to `TopK`. It reimplements the
 NaN-aware operators and the arcsinh the tracer does not support. It adds the two text inputs, masked off by
-default. It then exports the result in static or
-dynamic shape variants at fp32 precision.
+default. It then exports the result as {% if has_static %}static and dynamic shape variants{% else %}a dynamic shape variant{% endif %} at fp32 precision.
 
 The tooling that produced these files
 ([`openstef-checkpoints`](https://github.com/OpenSTEF/openstef-checkpoints)) is licensed MPL-2.0,

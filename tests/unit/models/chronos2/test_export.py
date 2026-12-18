@@ -10,6 +10,7 @@ the representative inputs, so the tests stay fast and offline.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -57,6 +58,27 @@ def test_degenerate_model_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     with pytest.raises(RuntimeError, match="degenerate"):
         _exporter(tmp_path)._assert_responsive()
+
+
+def test_release_torch_model_keeps_cached_sizing_without_reloading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After release the torch model is gone, but sizing already read from it is still served from cache."""
+    exporter = _exporter(tmp_path)
+    exporter.__dict__["_inner"] = SimpleNamespace(
+        chronos_config=SimpleNamespace(output_patch_size=16, quantiles=[0.5], context_length=512)
+    )
+    assert exporter._output_patch_size == 16  # Read while the model is "loaded", so it gets cached.
+
+    def _fail_reload(*_args: object, **_kwargs: object) -> None:
+        msg = "the pipeline must not be reloaded after release"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr("openstef_checkpoints.models.chronos2.export.Chronos2Pipeline.from_pretrained", _fail_reload)
+    exporter._release_torch_model()
+
+    assert "_inner" not in exporter.__dict__  # The torch model is released.
+    assert exporter._output_patch_size == 16  # Cached value survives without touching the pipeline.
 
 
 def test_int8_judged_by_relative_mean_not_elementwise() -> None:

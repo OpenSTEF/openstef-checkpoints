@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import override
 
 import numpy as np
+import onnx
 import pytest
 
 pytest.importorskip("torch")
@@ -29,7 +30,7 @@ from openstef_checkpoints.graph.transforms import export_module
 from openstef_checkpoints.models.chronos2.config import Variant
 from openstef_checkpoints.models.chronos3.config import Chronos3Model as Chronos3Spec
 from openstef_checkpoints.models.chronos3.export import Chronos3Exporter
-from openstef_checkpoints.models.chronos3.trace import context_scale_features_dynamic, trace_scope
+from openstef_checkpoints.models.chronos3.trace import context_scale_features_dynamic, trace_scope, visible_text_dynamic
 
 OPSET = 17
 # The Chronos-3 quantile grid has 103 points (not a power of two), so the last Hillis-Steele step is partial.
@@ -114,6 +115,36 @@ def test_context_scale_features_dynamic_matches_upstream_when_length_varies() ->
 
         # Assert
         torch.testing.assert_close(actual, expected)
+
+
+def test_visible_traceable_matches_upstream_when_rows_are_empty() -> None:
+    """The elementwise visibility mask equals upstream's, including rows with no filled slot."""
+    # Arrange
+    mask = torch.tensor([[0, 0, 0], [0, 1, 0], [1, 1, 1], [0, 0, 1]], dtype=torch.float32)
+
+    # Act
+    expected = text_layers._visible(mask)
+    actual = visible_text_dynamic(mask)
+
+    # Assert
+    torch.testing.assert_close(actual, expected)
+
+
+def test_exported_base_graph_has_no_nonzero_when_text_visibility_is_traced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exported graph has no NonZero, the data-dependent op ORT's CUDA partitioner cannot place."""
+    # Arrange
+    model = _tiny_upstream()
+    monkeypatch.setattr(Chronos3Exporter, "_inner", property(lambda _self: model))
+    exporter = Chronos3Exporter(model=_SPEC, out_dir=tmp_path, device="cpu")
+
+    # Act
+    graph = onnx.load(str(exporter._export_base(static=False)), load_external_data=False).graph
+
+    # Assert
+    op_types = {node.op_type for node in graph.node}
+    assert "NonZero" not in op_types, "boolean-index visibility is back in the traced graph"
 
 
 @pytest.mark.parametrize("num_quantiles", [pytest.param(9, id="nine"), pytest.param(103, id="chronos3_grid")])

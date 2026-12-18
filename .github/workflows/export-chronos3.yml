@@ -2,15 +2,25 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Build, verify, and publish the Chronos-3 checkpoints. Manual dispatch only, so an export
-# is always a deliberate act. Mirrors export-chronos2.yml; kept separate so the Chronos-2
+# Build, verify, and publish the Chronos-3 checkpoints. Exports run on manual dispatch only, so an
+# export is always a deliberate act. Mirrors export-chronos2.yml; kept separate so the Chronos-2
 # job stays unchanged.
+#
+# A push to main that touches what the family README is rendered from refreshes only that README
+# (publish-index). It never exports or uploads weights.
 #
 # `dry_run` defaults to true: a dispatch builds, verifies, and reports what it *would*
 # publish without uploading. Uncheck it to publish.
 name: export-chronos3
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/export-chronos3.yml"
+      - "src/openstef_checkpoints/cli.py"
+      - "src/openstef_checkpoints/publish.py"
+      - "src/openstef_checkpoints/models/chronos3/**"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -28,6 +38,8 @@ on:
 
 jobs:
   export:
+    # Dispatch only: a push refreshes the README and must not re-export weights.
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     # Only the large size needs more disk and RAM than the hosted runner; the other sizes stay on ubuntu-latest.
     runs-on: ${{ matrix.model == 'chronos-3-large' && inputs.large_runner || 'ubuntu-latest' }}
     # Bounds a hung export (seen on chronos-3-small at process shutdown) so it fails instead of holding a runner.
@@ -56,7 +68,23 @@ jobs:
           df -h /
           free -h
       - name: Export + verify
-        run: uv run openstef-checkpoints export "${{ matrix.model }}"
+        # Bounds a stuck export well inside the job limit. A local base export takes about two minutes.
+        timeout-minutes: 30
+        run: |
+          # Sample memory every 15 s so a kill near the end still leaves the memory trend in the log.
+          (while true; do echo "$(date -u +%T) $(free -m | awk '/^Mem:/ {print "used " $3 " MiB, available " $7 " MiB"}')"; sleep 15; done) &
+          sampler=$!
+          trap 'kill $sampler' EXIT
+          uv run openstef-checkpoints export "${{ matrix.model }}"
+      - name: Check the kernel log for out-of-memory kills
+        # A process killed by the OOM killer leaves no trace in the job log; the kernel log records it.
+        if: always()
+        run: |
+          if ! sudo dmesg -T > dmesg.txt 2>/dev/null; then
+            echo "dmesg unavailable"
+            exit 0
+          fi
+          grep -iE 'out of memory|oom-kill|killed process' dmesg.txt || echo "no OOM kill in the kernel log"
       - name: Record runner resources after export
         if: always()
         run: |
@@ -72,6 +100,7 @@ jobs:
   publish-index:
     # Runs after the export jobs even when some fail, so sizes that did publish reach the family README.
     # --only-published lists only sizes whose weights are on the Hub, so a partial run keeps earlier runs' sizes.
+    # Also runs on push, where export is skipped; !cancelled() lets it run in both cases.
     needs: export
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -86,4 +115,5 @@ jobs:
       - name: Publish the family README (OIDC trusted publishing)
         # Keep the --model list in step with the export matrix above. Large is always listed; it is
         # dropped when absent from the Hub, so an index run without include_large keeps an earlier large.
+        # On push `inputs.dry_run` is empty, so the README is published for real; that is the point of the push trigger.
         run: uv run openstef-checkpoints publish-index --model chronos-3-tiny --model chronos-3-mini --model chronos-3-small --model chronos-3-base --model chronos-3-large --only-published --no-create-repo ${{ inputs.dry_run && '--dry-run' || '' }}

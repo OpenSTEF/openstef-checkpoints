@@ -4,6 +4,7 @@
 
 """Unit tests for the CLI context and dependency injection."""
 
+import os
 from pathlib import Path
 
 import onnx
@@ -76,6 +77,33 @@ def test_select_variants_rejects_int8_for_chronos3() -> None:
         cli_module._select_variants(chronos3, ["int8-dynamic"])
 
 
+@pytest.mark.parametrize("slug", ["chronos-3-small", "chronos-3-base"])
+def test_select_variants_omits_static_for_dynamic_only_sizes(slug: str) -> None:
+    """Small and base ship dynamic only, so their default matrix and a static request exclude static."""
+    # Arrange
+    size = MODELS[slug]
+
+    # Act
+    default = [variant.name for variant in cli_module._select_variants(size, None)]
+
+    # Assert
+    assert default == ["fp32-dynamic"]  # the static variant is not part of this size's matrix
+    with pytest.raises(typer.Exit):
+        cli_module._select_variants(size, ["fp32-static"])
+
+
+def test_select_variants_keeps_static_for_tiny() -> None:
+    """Tiny still publishes the static variant, so its default matrix includes it."""
+    # Arrange
+    tiny = MODELS["chronos-3-tiny"]
+
+    # Act
+    default = [variant.name for variant in cli_module._select_variants(tiny, None)]
+
+    # Assert
+    assert "fp32-static" in default
+
+
 def test_commands_use_the_injected_context() -> None:
     """A command resolves models from the injected context, not a module global."""
     empty = CliContext(settings=Settings(), models={})
@@ -127,6 +155,35 @@ def test_publish_index_lists_only_sizes_on_the_hub(tmp_path: Path, monkeypatch: 
     index = (tmp_path / MODELS["chronos-3-tiny"].repo_name() / "README.md").read_text(encoding="utf-8")
     assert "chronos-3-tiny" in index
     assert "chronos-3-mini" not in index
+
+
+def test_publish_index_sets_the_oidc_resource_before_checking_the_hub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--only-published reads a private repo, so the OIDC resource must be set before files_on_hub runs."""
+    # Arrange
+    monkeypatch.setenv("HF_OIDC_RESOURCE", "unset")
+    monkeypatch.delenv("HF_OIDC_RESOURCE")
+    seen: list[str | None] = []
+
+    def _record_resource(_repo_id: str, _paths: list[str]) -> bool:
+        seen.append(os.environ.get("HF_OIDC_RESOURCE"))
+        return True
+
+    monkeypatch.setattr(cli_module, "files_on_hub", _record_resource)
+    context = _context()
+    expected = context.settings.repo_id(MODELS["chronos-3-tiny"].repo_name())
+
+    # Act
+    result = runner.invoke(
+        app,
+        ["publish-index", "--model", "chronos-3-tiny", "--only-published", "--dry-run", "--out", str(tmp_path)],
+        obj=context,
+    )
+
+    # Assert
+    assert result.exit_code == 0
+    assert seen == [expected]
 
 
 def test_publish_index_exits_when_no_listed_size_is_on_the_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
