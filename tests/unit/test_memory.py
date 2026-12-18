@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Contributors to the OpenSTEF project <openstef@lfenergy.org>
+#
+# SPDX-License-Identifier: MPL-2.0
+
 """Tests for the resident-memory readings used to show export memory being released."""
 
 import sys
